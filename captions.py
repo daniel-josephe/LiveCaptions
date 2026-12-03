@@ -285,6 +285,13 @@ class LiveCaptionsApp(ctk.CTk):
         self.assistant_history_selector = None
         self.assistant_history_items = []
         self.assistant_history_lookup = {}
+        self.screen_batch_items = []
+        self.screen_batch_index = 0
+        self.screen_batch_nav_label = None
+        self.ai_chat_window = None
+        self.ai_chat_box = None
+        self.ai_chat_history = []
+        self.ai_chat_streaming = False
 
         self.ollama_model_selector = None
         self.ollama_models = []
@@ -874,6 +881,81 @@ class LiveCaptionsApp(ctk.CTk):
     # REAL-TIME INTERVIEW ASSISTANT
     # ========================================================
 
+    def open_ai_chat(self):
+        if self.ai_chat_window is not None:
+            try:
+                if self.ai_chat_window.winfo_exists():
+                    self.ai_chat_window.deiconify()
+                    self.ai_chat_window.lift()
+                    return
+            except Exception:
+                self.ai_chat_window = None
+
+        win = ctk.CTkToplevel(self)
+        self.ai_chat_window = win
+        win.title("LiveCaptions — AI Chat")
+        win.geometry("680x720")
+        win.minsize(480, 360)
+        win.configure(fg_color=BG)
+
+        header = ctk.CTkFrame(win, fg_color="transparent")
+        header.pack(fill="x", padx=18, pady=(16, 8))
+        ctk.CTkLabel(
+            header, text="AI Chat по субтитрам",
+            font=("Segoe UI Semibold", 20), text_color=TEXT
+        ).pack(side="left")
+        ctk.CTkLabel(
+            header, text="Автоответы синхронизированы с главным окном",
+            text_color=MUTED, font=("Segoe UI", 11)
+        ).pack(side="right")
+
+        self.ai_chat_box = ctk.CTkTextbox(
+            win, fg_color=PANEL, text_color=TEXT,
+            font=("Segoe UI", 14), wrap="word", corner_radius=10
+        )
+        self.ai_chat_box.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        self.render_ai_chat()
+        win.protocol("WM_DELETE_WINDOW", win.withdraw)
+
+    def render_ai_chat(self):
+        if self.ai_chat_box is None:
+            return
+        try:
+            if not self.ai_chat_box.winfo_exists():
+                return
+            self.ai_chat_box.configure(state="normal")
+            self.ai_chat_box.delete("1.0", "end")
+            for role, message in self.ai_chat_history[-300:]:
+                self.ai_chat_box.insert("end", f"{role}: {message}\n\n")
+            self.ai_chat_box.see("end")
+            self.ai_chat_box.configure(state="disabled")
+        except Exception as error:
+            print("[AI CHAT UI ERROR]", repr(error))
+
+    def append_ai_chat_message(self, role, message):
+        message = re.sub(r"\s+", " ", (message or "")).strip()
+        if not message:
+            return
+        self.ai_chat_history.append((role, message))
+        self.ai_chat_history = self.ai_chat_history[-300:]
+        self.ai_chat_streaming = False
+        self.render_ai_chat()
+
+    def begin_ai_chat_reply(self):
+        self.ai_chat_history.append(("AI", ""))
+        self.ai_chat_history = self.ai_chat_history[-300:]
+        self.ai_chat_streaming = True
+        self.render_ai_chat()
+
+    def append_ai_chat_stream(self, fragment):
+        if not fragment:
+            return
+        if not self.ai_chat_streaming or not self.ai_chat_history or self.ai_chat_history[-1][0] != "AI":
+            self.begin_ai_chat_reply()
+        role, previous = self.ai_chat_history[-1]
+        self.ai_chat_history[-1] = (role, previous + fragment)
+        self.render_ai_chat()
+
     def open_assistant(self):
         if self.assistant_window is not None:
             try:
@@ -1077,6 +1159,24 @@ class LiveCaptionsApp(ctk.CTk):
             ipadx=12
         )
 
+        screen_nav = ctk.CTkFrame(win, fg_color="transparent")
+        screen_nav.pack(fill="x", padx=20, pady=(6, 0))
+        ctk.CTkButton(
+            screen_nav, text="← Предыдущий", width=125,
+            fg_color=NEUTRAL, hover_color="#363c4a",
+            command=self.show_previous_screen_question
+        ).pack(side="left")
+        self.screen_batch_nav_label = ctk.CTkLabel(
+            screen_nav, text="Нет списка вопросов",
+            text_color=MUTED, font=("Segoe UI", 11)
+        )
+        self.screen_batch_nav_label.pack(side="left", padx=12)
+        ctk.CTkButton(
+            screen_nav, text="Следующий →", width=125,
+            fg_color=NEUTRAL, hover_color="#363c4a",
+            command=self.show_next_screen_question
+        ).pack(side="right")
+
         ctk.CTkLabel(
             win,
             text="ПРЕДЛОЖЕННЫЙ ОТВЕТ",
@@ -1228,9 +1328,29 @@ class LiveCaptionsApp(ctk.CTk):
             return
 
         question, answer = item
-        if self.assistant_question_label is not None:
-            self.assistant_question_label.configure(text=question)
-        self.set_assistant_answer(answer)
+        try:
+            saved_items = json.loads(answer)
+        except (json.JSONDecodeError, TypeError):
+            saved_items = None
+        if isinstance(saved_items, list) and saved_items:
+            self.screen_batch_items = [
+                {
+                    "id": entry.get("id", index),
+                    "author": str(entry.get("author") or "Unknown"),
+                    "question": str(entry.get("question") or ""),
+                    "answer": str(entry.get("answer") or "")
+                }
+                for index, entry in enumerate(saved_items, start=1)
+                if isinstance(entry, dict) and entry.get("question") and entry.get("answer")
+            ]
+            self.show_screen_batch_item(0)
+        else:
+            self.screen_batch_items = []
+            if self.assistant_question_label is not None:
+                self.assistant_question_label.configure(text=question)
+            self.set_assistant_answer(answer)
+            if self.screen_batch_nav_label is not None:
+                self.screen_batch_nav_label.configure(text="Обычный ответ")
         self.set_assistant_status("Просмотр сохранённого ответа", MUTED)
 
     def copy_assistant_answer(self):
@@ -1283,6 +1403,8 @@ class LiveCaptionsApp(ctk.CTk):
 
         if not clean:
             return
+
+        self.append_ai_chat_message("Субтитры", clean)
 
         self.assistant_context.append(clean)
         self.assistant_context = (
@@ -1378,6 +1500,9 @@ class LiveCaptionsApp(ctk.CTk):
 
             self.assistant_busy = True
 
+        self.screen_batch_items = []
+        if self.screen_batch_nav_label is not None:
+            self.screen_batch_nav_label.configure(text="Обычный вопрос")
         if self.assistant_question_label is not None:
             try:
                 self.assistant_question_label.configure(
@@ -1387,6 +1512,7 @@ class LiveCaptionsApp(ctk.CTk):
                 pass
 
         self.set_assistant_answer("")
+        self.begin_ai_chat_reply()
 
         engine_name = (
             f"Gemini ({self.selected_vision_model})"
@@ -2256,21 +2382,34 @@ class LiveCaptionsApp(ctk.CTk):
         image_base64 = base64.b64encode(image_bytes).decode("ascii")
 
         prompt = """
-Carefully scan the entire provided screenshot from top-left to bottom-right.
+Carefully scan the ENTIRE provided screenshot from top-left to bottom-right.
+Inspect every column, panel, card, chat message, test block, and screen edge.
 
-Your task:
-1. Find and extract EVERY single question, test item, or task visible on the screen. Check all columns, blocks, and edges—do not skip anything.
-2. Process all detected questions in a single unified response as a numbered list.
-3. Provide a direct, accurate answer for EVERY single question found. If it is a multiple-choice question, explicitly state the correct option(s).
+Return EVERY distinct visible question, test item, or task, and answer each one.
+Identify the author only when the screen explicitly shows who asked or posted it.
+If the author cannot be established from visible text or UI, use "Unknown".
+Never guess a person's identity from an avatar or an assumed role.
 
-Strict rules:
-- NEVER stop after answering the first question. You must process the entire screen until the end in ONE single response.
-- Do not duplicate questions or repeat previous history.
-- Do not write greetings, introductions, or summaries. Output ONLY the numbered list of questions and answers.
-- Ignore only the LiveCaptions application window and its own interface.
-- Do not invent text that is not visible. If part of a question is unreadable, mark that part as unreadable and answer only what can be established.
-- Include each detected question exactly once.
-- If no question, test item, or task is visible, output exactly: NO_QUESTION
+Return ONLY valid JSON, with this exact top-level structure:
+[
+  {
+    "id": 1,
+    "author": "Name of person asking or Unknown",
+    "question": "Exact extracted question or task",
+    "answer": "Direct answer to that question"
+  }
+]
+
+Rules:
+- Process the whole screenshot in this ONE Vision API call.
+- Include all questions and tasks exactly once, in visual reading order.
+- Do not stop after the first item.
+- For multiple-choice questions, state the correct option letter and its text.
+- If a part is unreadable, mark only that part as unreadable. Do not invent missing text.
+- Ignore only the LiveCaptions application window and its own controls.
+- Do not include greetings, introductions, explanations, or markdown fences.
+- Do not repeat previous conversation history.
+- If no question, test item, or task is visible, return [].
 """.strip()
 
         if provider == "Gemini":
@@ -2356,18 +2495,46 @@ Strict rules:
             return None, "Пустой ответ Vision-модели."
 
         normalized_content = content.strip().casefold()
-        if normalized_content.startswith("no_question") or normalized_content in (
-            "нет вопроса", "вопросов нет", "заданий нет"
-        ):
+        if normalized_content in ("no_question", "[]", "нет вопроса", "вопросов нет", "заданий нет"):
             return None, content
 
-        # Vision-модель уже извлекла и решила все задания одним запросом.
-        # Возвращаем единый пакет для одной записи в истории, не дробя его
-        # на отдельные вопросы и не отправляя повторно в assistant_worker.
-        if len(content.strip()) < MIN_SCREEN_TASK_CHARS:
+        # JSON-массив сохраняется целиком одной записью истории.
+        json_candidate = re.sub(
+            r"^\s*```(?:json)?\s*|\s*```\s*$",
+            "",
+            content.strip(),
+            flags=re.IGNORECASE
+        )
+        try:
+            parsed_items = json.loads(json_candidate)
+        except json.JSONDecodeError:
+            if len(content.strip()) < MIN_SCREEN_TASK_CHARS:
+                return None, content
+            return "Вопросы с экрана", content.strip()
+
+        if not isinstance(parsed_items, list) or not parsed_items:
             return None, content
 
-        return "Вопросы и задания с экрана", content.strip()
+        valid_items = []
+        for index, item in enumerate(parsed_items, start=1):
+            if not isinstance(item, dict):
+                continue
+            question_text = str(item.get("question", "")).strip()
+            answer_text = str(item.get("answer", "")).strip()
+            if not question_text or not answer_text:
+                continue
+            valid_items.append({
+                "id": index,
+                "author": str(item.get("author") or "Unknown").strip() or "Unknown",
+                "question": question_text,
+                "answer": answer_text
+            })
+
+        if not valid_items:
+            return None, content
+        return f"Вопросы с экрана ({len(valid_items)})", json.dumps(
+            valid_items, ensure_ascii=False
+        )
 
     def screen_capture_worker(self, once=False):
         """Сканирует мониторы; once=True выполняет только один снимок."""
@@ -2614,8 +2781,8 @@ Strict rules:
         )
 
     def handle_screen_batch_answer(self, question, answer):
-        """Показывает и сохраняет все Q&A одного снимка одной записью."""
-        question = (question or "Вопросы и задания с экрана").strip()
+        """Показывает и сохраняет полный набор Q&A одной записью истории."""
+        question = (question or "Вопросы с экрана").strip()
         answer = (answer or "").strip()
         if not answer or self.closing:
             return
@@ -2626,10 +2793,38 @@ Strict rules:
             return
         self.last_screen_batch_answer = normalized_answer
 
-        if self.assistant_question_label is not None:
-            self.assistant_question_label.configure(text=question)
-        self.set_assistant_answer(answer)
-        self.set_assistant_status("Все задания с экрана обработаны", SUCCESS)
+        try:
+            items = json.loads(answer)
+            if not isinstance(items, list):
+                items = []
+        except (json.JSONDecodeError, TypeError):
+            items = []
+
+        self.screen_batch_items = [
+            {
+                "id": item.get("id", index),
+                "author": str(item.get("author") or "Unknown"),
+                "question": str(item.get("question") or ""),
+                "answer": str(item.get("answer") or "")
+            }
+            for index, item in enumerate(items, start=1)
+            if isinstance(item, dict) and item.get("question") and item.get("answer")
+        ]
+        self.screen_batch_index = 0
+
+        if self.screen_batch_items:
+            self.show_screen_batch_item(0)
+            self.set_assistant_status(
+                f"Обработано заданий: {len(self.screen_batch_items)}",
+                SUCCESS
+            )
+        else:
+            if self.assistant_question_label is not None:
+                self.assistant_question_label.configure(text=question)
+            self.set_assistant_answer(answer)
+            self.set_assistant_status("Ответ получен; формат JSON не распознан", MUTED)
+            if self.screen_batch_nav_label is not None:
+                self.screen_batch_nav_label.configure(text="Навигация недоступна")
 
         if self.current_session_id is not None:
             try:
@@ -2637,6 +2832,31 @@ Strict rules:
                 self.refresh_assistant_history()
             except Exception as error:
                 print("[SCREEN BATCH HISTORY ERROR]", repr(error))
+
+    def show_screen_batch_item(self, index):
+        if not self.screen_batch_items:
+            return
+        index = max(0, min(index, len(self.screen_batch_items) - 1))
+        self.screen_batch_index = index
+        item = self.screen_batch_items[index]
+        author = item["author"] or "Unknown"
+        if self.assistant_question_label is not None:
+            self.assistant_question_label.configure(
+                text=f"Кто спросил: {author}\n\n{item['question']}"
+            )
+        self.set_assistant_answer(item["answer"])
+        if self.screen_batch_nav_label is not None:
+            self.screen_batch_nav_label.configure(
+                text=f"Вопрос {index + 1} из {len(self.screen_batch_items)}"
+            )
+
+    def show_previous_screen_question(self):
+        if self.screen_batch_items:
+            self.show_screen_batch_item(self.screen_batch_index - 1)
+
+    def show_next_screen_question(self):
+        if self.screen_batch_items:
+            self.show_screen_batch_item(self.screen_batch_index + 1)
 
     # ========================================================
     # AI ASSISTANT WORKER (GEMINI OR OLLAMA)
@@ -4239,9 +4459,11 @@ Strict rules:
 
                 elif kind == "assistant_stream":
                     self.set_assistant_answer(value, append=True)
+                    self.append_ai_chat_stream(value)
 
                 elif kind == "assistant_answer":
                     question, answer = value
+                    self.ai_chat_streaming = False
                     self.set_assistant_status(
                         "Ответ готов",
                         SUCCESS
