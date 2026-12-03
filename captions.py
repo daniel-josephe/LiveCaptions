@@ -280,6 +280,9 @@ class LiveCaptionsApp(ctk.CTk):
         self.assistant_question_label = None
         self.assistant_answer_box = None
         self.assistant_status_label = None
+        self.assistant_history_selector = None
+        self.assistant_history_items = []
+        self.assistant_history_lookup = {}
 
         self.ollama_model_selector = None
         self.ollama_models = []
@@ -1090,6 +1093,19 @@ class LiveCaptionsApp(ctk.CTk):
             command=self.clear_assistant_view
         ).pack(side="right")
 
+        self.assistant_history_selector = ctk.CTkOptionMenu(
+            controls,
+            values=["История вопросов"],
+            width=220,
+            command=self.show_assistant_history_entry,
+            fg_color=NEUTRAL,
+            button_color=NEUTRAL,
+            button_hover_color="#363c4a",
+            dropdown_fg_color=PANEL
+        )
+        self.assistant_history_selector.pack(side="right", padx=8)
+        self.refresh_assistant_history()
+
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
 
     def set_assistant_status(self, text, color=MUTED):
@@ -1103,7 +1119,8 @@ class LiveCaptionsApp(ctk.CTk):
             except Exception:
                 pass
 
-    def set_assistant_answer(self, text):
+    def set_assistant_answer(self, text, append=False):
+        """Обновляет ответ или дописывает очередной фрагмент потока."""
         if self.assistant_answer_box is None:
             return
 
@@ -1112,12 +1129,65 @@ class LiveCaptionsApp(ctk.CTk):
                 return
 
             self.assistant_answer_box.configure(state="normal")
-            self.assistant_answer_box.delete("1.0", "end")
-            self.assistant_answer_box.insert("1.0", text)
+            if not append:
+                self.assistant_answer_box.delete("1.0", "end")
+            self.assistant_answer_box.insert("end" if append else "1.0", text)
+            self.assistant_answer_box.see("end")
             self.assistant_answer_box.configure(state="disabled")
 
         except Exception as error:
             print("[ASSISTANT UI ERROR]", repr(error))
+
+    def refresh_assistant_history(self):
+        """Загружает вопросы и ответы текущей сессии в список выбора."""
+        if self.assistant_history_selector is None:
+            return
+
+        self.assistant_history_items = []
+        self.assistant_history_lookup = {}
+
+        if self.current_session_id is not None:
+            try:
+                rows = self.db.execute(
+                    """
+                    SELECT question, answer, created_at
+                    FROM assistant_answers
+                    WHERE session_id = ?
+                    ORDER BY id DESC
+                    LIMIT 100
+                    """,
+                    (self.current_session_id,)
+                ).fetchall()
+                self.assistant_history_items = list(reversed(rows))
+            except Exception as error:
+                print("[ASSISTANT HISTORY ERROR]", repr(error))
+
+        values = []
+        for index, (question, answer, created_at) in enumerate(
+            self.assistant_history_items, start=1
+        ):
+            stamp = (created_at or "")[11:16]
+            label = f"{index}. {stamp} {question[:48]}"
+            values.append(label)
+            self.assistant_history_lookup[label] = (question, answer)
+
+        if not values:
+            values = ["История вопросов"]
+
+        self.assistant_history_selector.configure(values=values)
+        self.assistant_history_selector.set(values[-1])
+
+    def show_assistant_history_entry(self, label):
+        """Показывает сохранённый ответ выбранного вопроса."""
+        item = self.assistant_history_lookup.get(label)
+        if not item:
+            return
+
+        question, answer = item
+        if self.assistant_question_label is not None:
+            self.assistant_question_label.configure(text=question)
+        self.set_assistant_answer(answer)
+        self.set_assistant_status("Просмотр сохранённого ответа", MUTED)
 
     def copy_assistant_answer(self):
         if self.assistant_answer_box is None:
@@ -1285,7 +1355,7 @@ class LiveCaptionsApp(ctk.CTk):
             except Exception:
                 pass
 
-        self.set_assistant_answer("Генерирую ответ...")
+        self.set_assistant_answer("")
 
         engine_name = (
             f"Gemini ({self.selected_vision_model})"
@@ -2640,21 +2710,28 @@ NO_QUESTION
                         raise RuntimeError("Не выбрана Gemini-модель для ответа.")
 
                     self._write_screen_debug(
-                        f"ASSISTANT REQUEST START provider=Gemini; model={gemini_model_name}; "
+                        f"ASSISTANT STREAM START provider=Gemini; model={gemini_model_name}; "
                         f"question={question[:300]!r}"
                     )
-                    used_model, response = self._generate_gemini_with_retry(
-                        client,
+                    stream = client.models.generate_content_stream(
+                        model=gemini_model_name,
                         contents=prompt,
                         config=self._gemini_generation_config(
-                            types, gemini_model_name, max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS
-                        ),
-                        purpose="answer",
-                        model_name=gemini_model_name
+                            types, gemini_model_name,
+                            max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS
+                        )
                     )
-                    answer = self._gemini_response_text(response)
+                    answer_parts = []
+                    for chunk in stream:
+                        if self.closing:
+                            break
+                        fragment = getattr(chunk, "text", None) or ""
+                        if fragment:
+                            answer_parts.append(fragment)
+                            ui_queue.put(("assistant_stream", fragment))
+                    answer = "".join(answer_parts).strip()
                     self._write_screen_debug(
-                        f"ASSISTANT ANSWER provider=Gemini; model={used_model}; "
+                        f"ASSISTANT STREAM END provider=Gemini; model={gemini_model_name}; "
                         f"question={question[:300]!r}; answer_chars={len(answer)}"
                     )
                 finally:
@@ -2670,7 +2747,7 @@ NO_QUESTION
                         "role": "user",
                         "content": prompt
                     }],
-                    "stream": False,
+                    "stream": True,
                     "options": {
                         "temperature": OLLAMA_TEMPERATURE,
                         "num_ctx": OLLAMA_NUM_CTX,
@@ -2691,12 +2768,25 @@ NO_QUESTION
                         (f"Генерирую ответ через {model_name}...", ACCENT)
                     ))
 
+                answer_parts = []
                 with urllib.request.urlopen(request, timeout=OLLAMA_TIMEOUT) as response:
-                    result = json.loads(response.read().decode("utf-8"))
+                    for raw_line in response:
+                        if self.closing:
+                            break
+                        line = raw_line.decode("utf-8").strip()
+                        if not line:
+                            continue
+                        chunk = json.loads(line)
+                        fragment = (
+                            chunk.get("message", {}).get("content", "") or ""
+                        )
+                        if fragment:
+                            answer_parts.append(fragment)
+                            ui_queue.put(("assistant_stream", fragment))
+                        if chunk.get("done"):
+                            break
 
-                answer = (
-                    result.get("message", {}).get("content", "") or ""
-                ).strip()
+                answer = "".join(answer_parts).strip()
                 if not answer:
                     raise RuntimeError("Ollama вернула пустой ответ.")
             else:
@@ -4049,24 +4139,21 @@ NO_QUESTION
                         color
                     )
 
+                elif kind == "assistant_stream":
+                    self.set_assistant_answer(value, append=True)
+
                 elif kind == "assistant_answer":
                     question, answer = value
-                    self.set_assistant_answer(answer)
                     self.set_assistant_status(
                         "Ответ готов",
                         SUCCESS
                     )
 
                     try:
-                        self.save_assistant_answer(
-                            question,
-                            answer
-                        )
+                        self.save_assistant_answer(question, answer)
+                        self.refresh_assistant_history()
                     except Exception as db_error:
-                        print(
-                            "[ASSISTANT DB ERROR]",
-                            repr(db_error)
-                        )
+                        print("[ASSISTANT DB ERROR]", repr(db_error))
 
                 elif kind == "assistant_error":
                     self.set_assistant_answer(
