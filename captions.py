@@ -428,6 +428,16 @@ class LiveCaptionsApp(ctk.CTk):
 
         self.assistant_cheatsheet = row[0] if row else ""
 
+        row = self.db.execute(
+            "SELECT value FROM app_settings WHERE key = ?",
+            ("audio_device_name",)
+        ).fetchone()
+        self.selected_audio_device = (
+            row[0] if row else "Автоматически (системный звук)"
+        )
+        self.audio_device_var = ctk.StringVar(value=self.selected_audio_device)
+        self.audio_device_selector = None
+
         self.ollama_model_var = ctk.StringVar(
             value=self.selected_ollama_model
         )
@@ -723,12 +733,34 @@ class LiveCaptionsApp(ctk.CTk):
 
         self.assistant_toggle.pack(side="left", padx=(12, 0))
 
+        self.ai_chat_btn = ctk.CTkButton(
+            bar,
+            text="AI чат",
+            width=85,
+            fg_color=NEUTRAL,
+            hover_color="#363c4a",
+            text_color=TEXT,
+            command=self.open_ai_chat,
+            **common
+        )
+        self.ai_chat_btn.pack(side="left", padx=(8, 0))
+
+        self.audio_device_selector = ctk.CTkOptionMenu(
+            bar,
+            values=["Автоматически (системный звук)"],
+            variable=self.audio_device_var,
+            width=190,
+            command=self.on_audio_device_changed
+        )
+        self.audio_device_selector.pack(side="right", padx=(8, 0))
+
         self.stop_btn.configure(state="disabled")
 
         self.protocol("WM_DELETE_WINDOW", self.close)
 
         self.after(100, self.update_ui)
         self.after(250, self.process_assistant_queue)
+        self.after(900, self.refresh_audio_devices)
         # Проверяем GitHub Releases в фоне, не задерживая запуск интерфейса.
         self.after(1800, self.check_for_updates)
 
