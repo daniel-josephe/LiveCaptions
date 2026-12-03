@@ -740,9 +740,9 @@ class LiveCaptionsApp(ctk.CTk):
         version = release.get("version", "неизвестно")
         accepted = messagebox.askyesno(
             "Обновление LiveCaptions",
-            f"Доступна новая версия: {version}\\n"
-            f"Текущая версия: {current_version()}\\n\\n"
-            "Обновить программу сейчас?\\n"
+            f"Доступна новая версия: {version}\n"
+            f"Текущая версия: {current_version()}\n\n"
+            "Обновить программу сейчас?\n"
             "API-ключ, настройки и история будут сохранены.",
             parent=self
         )
