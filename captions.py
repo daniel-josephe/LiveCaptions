@@ -2450,53 +2450,74 @@ Strict rules:
                     )
 
                     if quiet_ids and (force_scan or interval_elapsed):
+                        images_to_analyze = []
+                        monitor_labels = []
                         for monitor_index in quiet_ids:
-                            if self.screen_stop_event.is_set():
-                                break
-
                             image = pending_images.pop(monitor_index, None)
                             pending_since.pop(monitor_index, None)
-                            if image is None:
-                                continue
+                            if image is not None:
+                                images_to_analyze.append(image)
+                                monitor_labels.append(str(monitor_index))
+
+                        if images_to_analyze and not self.screen_stop_event.is_set():
+                            # Объединяем изменившиеся мониторы в один снимок:
+                            # вся видимая информация обрабатывается одним API-запросом.
+                            if len(images_to_analyze) == 1:
+                                combined_image = images_to_analyze[0]
+                            else:
+                                combined_width = max(img.width for img in images_to_analyze)
+                                combined_height = sum(img.height for img in images_to_analyze)
+                                combined_image = Image.new(
+                                    "RGB", (combined_width, combined_height), "white"
+                                )
+                                y_offset = 0
+                                for img in images_to_analyze:
+                                    combined_image.paste(img.convert("RGB"), (0, y_offset))
+                                    y_offset += img.height
 
                             last_request_time = time.monotonic()
                             ui_queue.put((
                                 "screen_status",
-                                (f"Читаю монитор {monitor_index}: {image.width}×{image.height}...", ACCENT)
+                                (
+                                    f"Анализирую весь экран ({len(images_to_analyze)} мониторов)...",
+                                    ACCENT
+                                )
                             ))
 
                             try:
-                                question, raw = self._analyze_screen_image(image)
+                                question, raw = self._analyze_screen_image(combined_image)
                             except Exception as analysis_error:
                                 self._write_screen_debug(
-                                    f"MONITOR {monitor_index} ANALYSIS ERROR: "
+                                    f"SCREEN BATCH ANALYSIS ERROR monitors={monitor_labels!r}: "
                                     f"{type(analysis_error).__name__}: {analysis_error!r}"
                                 )
-                                # Не запускаем бесконечные повторные вызовы после 429/503:
-                                # это расходует квоту и не исправляет отказ API.
+                                # Не запускаем бесконечные повторные вызовы после 429/503.
                                 self.screen_stop_event.set()
                                 ui_queue.put((
                                     "screen_error",
                                     "Анализ экрана остановлен, чтобы не расходовать API-квоту. "
                                     f"{str(analysis_error)[:700]}"
                                 ))
-                                break
+                                question, raw = None, ""
 
                             self._write_screen_debug(
-                                f"MONITOR {monitor_index}; question={question!r}; raw={raw!r}"
+                                f"SCREEN BATCH monitors={monitor_labels!r}; "
+                                f"question={question!r}; raw={raw!r}"
                             )
 
-                            if self.screen_stop_event.is_set():
-                                break
-
-                            if question:
-                                # Один снимок = один готовый пакет Q&A и одна запись истории.
-                                ui_queue.put(("screen_batch_answer", (question, raw)))
-                            else:
-                                ui_queue.put((
-                                    "screen_status",
-                                    (f"Монитор {monitor_index}: {self.screen_vision_provider} не нашёл вопрос. Ответ модели: {raw[:160]}", MUTED)
-                                ))
+                            if not self.screen_stop_event.is_set():
+                                if question:
+                                    # Один объединённый снимок = один ответ и одна запись истории.
+                                    ui_queue.put(("screen_batch_answer", (question, raw)))
+                                else:
+                                    ui_queue.put((
+                                        "screen_status",
+                                        (
+                                            "На экране не найдено вопросов или заданий. "
+                                            f"Ответ модели: {raw[:160]}",
+                                            MUTED
+                                        )
+                                    ))
 
                     # Кнопка «Сканировать» выполняет ровно один анализ и не включает
                     # постоянное наблюдение за экраном.
