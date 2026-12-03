@@ -292,6 +292,7 @@ class LiveCaptionsApp(ctk.CTk):
         self.ai_chat_box = None
         self.ai_chat_history = []
         self.ai_chat_streaming = False
+        self.ai_chat_stream_index = None
 
         self.ollama_model_selector = None
         self.ollama_models = []
@@ -970,22 +971,34 @@ class LiveCaptionsApp(ctk.CTk):
             return
         self.ai_chat_history.append((role, message))
         self.ai_chat_history = self.ai_chat_history[-300:]
-        self.ai_chat_streaming = False
+        if self.ai_chat_stream_index is not None:
+            self.ai_chat_stream_index = max(
+                0, self.ai_chat_stream_index - max(0, len(self.ai_chat_history) - 300)
+            )
         self.render_ai_chat()
 
     def begin_ai_chat_reply(self):
         self.ai_chat_history.append(("AI", ""))
-        self.ai_chat_history = self.ai_chat_history[-300:]
+        if len(self.ai_chat_history) > 300:
+            self.ai_chat_history = self.ai_chat_history[-300:]
+        self.ai_chat_stream_index = len(self.ai_chat_history) - 1
         self.ai_chat_streaming = True
         self.render_ai_chat()
 
     def append_ai_chat_stream(self, fragment):
         if not fragment:
             return
-        if not self.ai_chat_streaming or not self.ai_chat_history or self.ai_chat_history[-1][0] != "AI":
+        index = self.ai_chat_stream_index
+        if (
+            index is None
+            or index < 0
+            or index >= len(self.ai_chat_history)
+            or self.ai_chat_history[index][0] != "AI"
+        ):
             self.begin_ai_chat_reply()
-        role, previous = self.ai_chat_history[-1]
-        self.ai_chat_history[-1] = (role, previous + fragment)
+            index = self.ai_chat_stream_index
+        role, previous = self.ai_chat_history[index]
+        self.ai_chat_history[index] = (role, previous + fragment)
         self.render_ai_chat()
 
     def open_assistant(self):
@@ -4532,6 +4545,7 @@ Rules:
                 elif kind == "assistant_answer":
                     question, answer = value
                     self.ai_chat_streaming = False
+                    self.ai_chat_stream_index = None
                     self.set_assistant_status(
                         "Ответ готов",
                         SUCCESS
