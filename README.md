@@ -293,10 +293,16 @@ GitHub Actions автоматически создаст Release. Пользов
 ```text
 LiveCaptions/
 ├── captions.py
+├── update_manager.py
+├── updater.py
+├── version.txt
 ├── requirements.txt
 ├── start_captions.bat
 ├── README.md
-└── .gitignore
+├── .gitignore
+└── .github/
+    └── workflows/
+        └── publish-release.yml
 ```
 
 ## Примечание
