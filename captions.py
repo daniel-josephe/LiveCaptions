@@ -1436,6 +1436,10 @@ class LiveCaptionsApp(ctk.CTk):
                 text="Пока вопросов нет"
             )
 
+        self.screen_batch_items = []
+        self.screen_batch_index = 0
+        if self.screen_batch_nav_label is not None:
+            self.screen_batch_nav_label.configure(text="Нет списка вопросов")
         self.set_assistant_answer("Ожидаю следующий вопрос.")
         self.set_assistant_status("Ожидаю вопрос", MUTED)
 
@@ -2685,7 +2689,7 @@ Rules:
                         pending_since.clear()
 
                         if images_to_analyze and not self.screen_stop_event.is_set():
-                            # Объединяем изменившиеся мониторы в один снимок:
+                            # Объединяем кадры всех мониторов в один снимок:
                             # вся видимая информация обрабатывается одним API-запросом.
                             if len(images_to_analyze) == 1:
                                 combined_image = images_to_analyze[0]
@@ -3898,6 +3902,8 @@ Rules:
         self.last_screen_question = ""
         self.last_screen_question_time = 0.0
         self.last_screen_batch_answer = ""
+        self.screen_batch_items = []
+        self.screen_batch_index = 0
 
         while True:
             try:
