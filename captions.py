@@ -44,7 +44,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog
 
-from update_manager import check_for_updates_async, start_update
+from update_manager import check_for_updates_async, current_version, start_update
 
 # ============================================================
 # SOUND CARD FIX
@@ -741,7 +741,7 @@ class LiveCaptionsApp(ctk.CTk):
         accepted = messagebox.askyesno(
             "Обновление LiveCaptions",
             f"Доступна новая версия: {version}\\n"
-            "Текущая версия: 1.0.0\\n\\n"
+            f"Текущая версия: {current_version()}\\n\\n"
             "Обновить программу сейчас?\\n"
             "API-ключ, настройки и история будут сохранены.",
             parent=self
