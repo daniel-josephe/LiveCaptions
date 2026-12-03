@@ -3680,6 +3680,43 @@ Strict rules:
             MUTED
         )
 
+    def refresh_audio_devices(self):
+        """Обновляет список устройств записи и loopback для выбора источника."""
+        if self.closing or self.audio_device_selector is None:
+            return
+        try:
+            devices = sc.all_microphones(include_loopback=True)
+            names = []
+            for device in devices:
+                suffix = " (loopback)" if getattr(device, "isloopback", False) else ""
+                label = f"{device.name}{suffix}"
+                if label not in names:
+                    names.append(label)
+            values = ["Автоматически (системный звук)"] + names
+            self.audio_device_selector.configure(values=values)
+            selected = self.selected_audio_device
+            if selected not in values:
+                selected = "Автоматически (системный звук)"
+                self.selected_audio_device = selected
+                self.audio_device_var.set(selected)
+            else:
+                self.audio_device_var.set(selected)
+        except Exception as error:
+            print("[AUDIO DEVICE ENUMERATION ERROR]", repr(error))
+
+    def on_audio_device_changed(self, value):
+        self.selected_audio_device = value
+        self.db.execute(
+            """
+            INSERT INTO app_settings(key, value)
+            VALUES('audio_device_name', ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            """,
+            (value,)
+        )
+        self.db.commit()
+        self.set_status(f"Источник звука: {value}", TEXT, ACCENT)
+
     # ========================================================
     # AUDIO CAPTURE
     # ========================================================
@@ -3687,10 +3724,17 @@ Strict rules:
     def capture(self):
         try:
             devices = sc.all_microphones(include_loopback=True)
-            requested_device = os.environ.get("AUDIO_DEVICE_NAME", "").strip().casefold()
-
+            env_override = os.environ.get("AUDIO_DEVICE_NAME", "").strip()
+            selected_override = env_override or (
+                self.selected_audio_device
+                if self.selected_audio_device != "Автоматически (системный звук)"
+                else ""
+            )
+            requested_device = selected_override.casefold()
             mic = None
+
             if requested_device:
+                requested_device = requested_device.replace(" (loopback)", "")
                 mic = next(
                     (device for device in devices
                      if requested_device in device.name.casefold()),
@@ -3699,21 +3743,51 @@ Strict rules:
                 if mic is None:
                     available = "; ".join(device.name for device in devices)
                     raise RuntimeError(
-                        f"AUDIO_DEVICE_NAME='{requested_device}' не найден. "
+                        f"Выбранное устройство '{selected_override}' не найдено. "
                         f"Доступные устройства: {available or 'нет'}"
                     )
-
-            if mic is None:
-                mic = next(
-                    (device for device in devices if "phonak" in device.name.casefold()),
-                    None
-                )
-
-            if mic is None:
+            else:
+                # 1. Loopback активного системного устройства воспроизведения.
                 try:
-                    mic = sc.default_microphone()
-                except Exception:
-                    mic = None
+                    default_speaker = sc.default_speaker()
+                    speaker_name = default_speaker.name.casefold()
+                    mic = next(
+                        (
+                            device for device in devices
+                            if getattr(device, "isloopback", False)
+                            and (
+                                device.name.casefold() == speaker_name
+                                or speaker_name in device.name.casefold()
+                                or device.name.casefold() in speaker_name
+                            )
+                        ),
+                        None
+                    )
+                except Exception as speaker_error:
+                    print("[AUDIO DEFAULT SPEAKER DETECTION]", repr(speaker_error))
+
+                # 2. VB-CABLE capture endpoint, если системный loopback не найден.
+                if mic is None:
+                    mic = next(
+                        (
+                            device for device in devices
+                            if "cable output" in device.name.casefold()
+                        ),
+                        None
+                    )
+
+                # 3. Слуховые устройства/микрофон как резервный источник.
+                if mic is None:
+                    mic = next(
+                        (device for device in devices if "phonak" in device.name.casefold()),
+                        None
+                    )
+
+                if mic is None:
+                    try:
+                        mic = sc.default_microphone()
+                    except Exception:
+                        mic = None
 
             if mic is None:
                 available = "; ".join(device.name for device in devices)
