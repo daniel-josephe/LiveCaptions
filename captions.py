@@ -2450,14 +2450,15 @@ Strict rules:
                     )
 
                     if quiet_ids and (force_scan or interval_elapsed):
-                        images_to_analyze = []
-                        monitor_labels = []
-                        for monitor_index in quiet_ids:
-                            image = pending_images.pop(monitor_index, None)
-                            pending_since.pop(monitor_index, None)
-                            if image is not None:
-                                images_to_analyze.append(image)
-                                monitor_labels.append(str(monitor_index))
+                        # Берём текущие кадры ВСЕХ мониторов, а не только изменившихся:
+                        # иначе вопрос на статичном втором мониторе будет пропущен.
+                        images_to_analyze = [
+                            current_images[index]
+                            for index in sorted(current_images)
+                        ]
+                        monitor_labels = [str(index) for index in sorted(current_images)]
+                        pending_images.clear()
+                        pending_since.clear()
 
                         if images_to_analyze and not self.screen_stop_event.is_set():
                             # Объединяем изменившиеся мониторы в один снимок:
