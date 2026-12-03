@@ -44,6 +44,8 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog
 
+from update_manager import check_for_updates_async, start_update
+
 # ============================================================
 # SOUND CARD FIX
 # ============================================================
@@ -716,6 +718,42 @@ class LiveCaptionsApp(ctk.CTk):
 
         self.after(100, self.update_ui)
         self.after(250, self.process_assistant_queue)
+        # Проверяем GitHub Releases в фоне, не задерживая запуск интерфейса.
+        self.after(1800, self.check_for_updates)
+
+    # ========================================================
+    # APPLICATION UPDATES
+    # ========================================================
+
+    def check_for_updates(self):
+        check_for_updates_async(
+            self,
+            self.handle_update_available
+        )
+
+    def handle_update_available(self, release):
+        if self.closing:
+            return
+
+        from tkinter import messagebox
+
+        version = release.get("version", "неизвестно")
+        accepted = messagebox.askyesno(
+            "Обновление LiveCaptions",
+            f"Доступна новая версия: {version}\\n"
+            "Текущая версия: 1.0.0\\n\\n"
+            "Обновить программу сейчас?\\n"
+            "API-ключ, настройки и история будут сохранены.",
+            parent=self
+        )
+
+        if accepted:
+            self.set_status(
+                "Скачивание обновления...",
+                TEXT,
+                ACCENT
+            )
+            start_update(self, release)
 
     # ========================================================
     # DATABASE
