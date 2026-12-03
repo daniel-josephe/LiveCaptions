@@ -1,0 +1,12 @@
+# IDE
+.idea/
+.vscode/
+
+# Virtual environment
+.venv/
+
+# Local tests
+audio_test*.py
+cuda_test.py
+
+*.bak

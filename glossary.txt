@@ -1,0 +1,1 @@
+Phonak, Яндекс Телемост, PostgreSQL, Kubernetes, Docker

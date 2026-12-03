@@ -1,0 +1,251 @@
+import os, glob, queue, threading, tkinter as tk, site
+import ctypes.util
+
+old_find_library = ctypes.util.find_library
+
+def find_library(name):
+    if name == "ole32":
+        return "ole32.dll"
+    return old_find_library(name)
+
+ctypes.util.find_library = find_library
+
+for base in site.getsitepackages():
+    for pattern in ["nvidia/cublas/bin", "nvidia/cudnn/bin"]:
+        for path in glob.glob(os.path.join(base, pattern)):
+            if os.path.isdir(path):
+                os.add_dll_directory(path)
+
+import numpy as np
+import soundcard as sc
+from scipy.signal import resample_poly
+
+# --- CUDA DLL PATHS ---
+import os as _os
+import sys as _sys
+from pathlib import Path as _Path
+
+_DLL_HANDLES = []
+_SITE = _Path(_sys.prefix) / "Lib" / "site-packages"
+
+for _dll_path in (
+    _SITE / "nvidia" / "cublas" / "bin",
+    _SITE / "nvidia" / "cudnn" / "bin",
+    _SITE / "ctranslate2",
+):
+    if _dll_path.is_dir():
+        _DLL_HANDLES.append(_os.add_dll_directory(str(_dll_path)))
+        _os.environ["PATH"] = (
+            str(_dll_path) + _os.pathsep + _os.environ.get("PATH", "")
+        )
+
+from faster_whisper import WhisperModel
+
+audio_queue = queue.Queue(maxsize=40)
+ui_queue = queue.Queue()
+stop_event = threading.Event()
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.running = False
+
+        root.title("Live Captions — усские субтитры")
+        root.geometry("900x600")
+
+        self.status = tk.Label(
+            root, text="отово к запуску",
+            anchor="w", font=("Segoe UI", 10)
+        )
+        self.status.pack(fill="x", padx=10, pady=8)
+
+        buttons = tk.Frame(root)
+        buttons.pack(side="bottom", fill="x", pady=8)
+
+        self.start_button = tk.Button(
+            buttons, text="ачать", command=self.start, width=15
+        )
+        self.start_button.pack(side="left", padx=8)
+
+        self.stop_button = tk.Button(
+            buttons, text="становить", command=self.stop,
+            width=15, state="disabled"
+        )
+        self.stop_button.pack(side="left", padx=8)
+
+        tk.Button(
+            buttons, text="чистить",
+            command=self.clear, width=15
+        ).pack(side="left", padx=8)
+
+        self.output = tk.Text(
+            root, font=("Segoe UI", 13),
+            wrap="word", undo=False
+        )
+        self.output.pack(fill="both", expand=True, padx=10, pady=5)
+
+        root.after(100, self.update_ui)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def clear(self):
+        self.output.delete("1.0", tk.END)
+
+    def start(self):
+        if self.running:
+            return
+
+        self.running = True
+        stop_event.clear()
+
+        while not audio_queue.empty():
+            try:
+                audio_queue.get_nowait()
+            except queue.Empty:
+                break
+
+        self.start_button.config(state="disabled")
+        self.stop_button.config(state="normal")
+        self.status.config(text="агружаю Whisper Small...")
+
+        threading.Thread(
+            target=self.recognition,
+            daemon=True
+        ).start()
+
+    def stop(self):
+        stop_event.set()
+        self.status.config(text="станавливаю...")
+
+    def capture(self):
+        try:
+            mic = next(
+                (d for d in sc.all_microphones(include_loopback=True)
+                 if "Phonak" in d.name),
+                None
+            )
+
+            if mic is None:
+                raise RuntimeError("стройство Phonak не найдено")
+
+            speaker = mic
+
+            ui_queue.put(("status", "ахват звука: " + speaker.name))
+
+            with mic.recorder(
+                samplerate=48000,
+                channels=2
+            ) as recorder:
+
+                while not stop_event.is_set():
+                    data = recorder.record(numframes=24000)
+
+                    mono = np.mean(data, axis=1)
+                    audio = resample_poly(
+                        mono, 1, 3
+                    ).astype(np.float32)
+
+                    try:
+                        audio_queue.put(audio, timeout=0.5)
+                    except queue.Full:
+                        ui_queue.put((
+                            "status",
+                            "ереполнение аудиобуфера"
+                        ))
+
+        except Exception as e:
+            ui_queue.put(("error", "шибка аудиозахвата: " + str(e)))
+            stop_event.set()
+
+    def recognition(self):
+        try:
+            model = WhisperModel(
+                "small",
+                device="cuda",
+                compute_type="float16"
+            )
+
+            ui_queue.put(("status", "Whisper загружен на GPU"))
+
+            threading.Thread(
+                target=self.capture,
+                daemon=True
+            ).start()
+
+            buffer = []
+            samples = 0
+            chunk_size = 48000
+
+            while not stop_event.is_set():
+                try:
+                    part = audio_queue.get(timeout=0.3)
+                except queue.Empty:
+                    continue
+
+                buffer.append(part)
+                samples += len(part)
+
+                if samples < chunk_size:
+                    continue
+
+                audio = np.concatenate(buffer)
+                buffer = []
+                samples = 0
+
+                segments, info = model.transcribe(
+                    audio,
+                    language="ru",
+                    beam_size=1,
+                    vad_filter=True,
+                    condition_on_previous_text=False
+                )
+
+                recognized = " ".join(
+                    segment.text.strip()
+                    for segment in segments
+                    if segment.text.strip()
+                )
+
+                if recognized:
+                    ui_queue.put(("text", recognized))
+
+            ui_queue.put(("status", "аспознавание остановлено"))
+
+        except Exception as e:
+            ui_queue.put(("error", str(e)))
+
+        finally:
+            self.running = False
+            ui_queue.put(("finished", ""))
+
+    def update_ui(self):
+        try:
+            while True:
+                kind, value = ui_queue.get_nowait()
+
+                if kind == "text":
+                    self.output.insert(tk.END, value + "\n")
+                    self.output.see(tk.END)
+
+                elif kind == "status":
+                    self.status.config(text=value)
+
+                elif kind == "error":
+                    self.status.config(text="шибка: " + value)
+
+                elif kind == "finished":
+                    self.running = False
+                    self.start_button.config(state="normal")
+                    self.stop_button.config(state="disabled")
+
+        except queue.Empty:
+            pass
+
+        self.root.after(100, self.update_ui)
+
+    def close(self):
+        stop_event.set()
+        self.root.destroy()
+
+root = tk.Tk()
+app = App(root)
+root.mainloop()
