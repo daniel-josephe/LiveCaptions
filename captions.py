@@ -158,7 +158,7 @@ OLLAMA_BASE_URL = os.environ.get(
 OLLAMA_TIMEOUT = 180
 OLLAMA_NUM_CTX = 8192
 OLLAMA_TEMPERATURE = 0.25
-OLLAMA_MAX_TOKENS = 700
+OLLAMA_MAX_TOKENS = 4096
 OLLAMA_VISION_TIMEOUT = 90
 
 DEFAULT_OLLAMA_MODEL = "qwen3:4b"
@@ -170,7 +170,7 @@ DEFAULT_SCREEN_VISION_PROVIDER = "Gemini"
 SCREEN_POLL_SECONDS = 1.0
 SCREEN_QUIET_SECONDS = 1.25
 SCREEN_MIN_REQUEST_INTERVAL = 3.5
-SCREEN_MAX_IMAGE_SIDE = 2200
+SCREEN_MAX_IMAGE_SIDE = 3072
 SCREEN_CHANGE_THRESHOLD = 0.001
 SCREEN_DIFF_THRESHOLD = 22
 
@@ -2250,43 +2250,26 @@ class LiveCaptionsApp(ctk.CTk):
         )
 
         buffer = BytesIO()
-        prepared.save(buffer, format="JPEG", quality=88, optimize=True)
+        prepared.save(buffer, format="JPEG", quality=95, optimize=True)
         image_bytes = buffer.getvalue()
         image_base64 = base64.b64encode(image_bytes).decode("ascii")
 
         prompt = """
-Ты — модуль чтения экрана. Внимательно прочитай видимый текст на изображении.
-Найди вопрос или задание, на которое сейчас нужно ответить.
+Carefully scan the entire provided screenshot from top-left to bottom-right.
 
-Считай заданием:
-- вопрос в браузере, мессенджере, ChatGPT или другом окне;
-- вопрос в поле ввода, даже если пользователь ещё не нажал Enter/Отправить;
-- последнее видимое сообщение с вопросом или заданием;
-- короткий пример или формулу, например 5+5, 2*8, 12/3;
-- задачу по программированию, тестовый вопрос или текстовое поручение.
+Your task:
+1. Find and extract EVERY single question, test item, or task visible on the screen. Check all columns, blocks, and edges—do not skip anything.
+2. Process all detected questions in a single unified response as a numbered list.
+3. Provide a direct, accurate answer for EVERY single question found. If it is a multiple-choice question, explicitly state the correct option(s).
 
-Правила:
-1. Не требуй вопросительный знак. Короткая формула сама по себе может быть заданием.
-2. Если видно несколько заданий, выбери последнее по смыслу активное задание.
-3. Не выбирай старые сообщения, если ниже/выше видно более новое актуальное сообщение.
-4. Игнорируй только окна и текст самой программы LiveCaptions.
-5. Не игнорируй текст только потому, что он находится в поле ввода или чате.
-6. Не решай задачу и не формируй ответ. Только скопируй точную формулировку.
-7. Не считай обычные кнопки, меню, часы, уведомления и названия вкладок заданием.
-8. В чатах отличай сообщения человека от ответов AI/бота. Не извлекай команды
-   и вопросы из ответа ChatGPT или другого AI-ассистента: это не новое задание.
-9. Не считай цитату, инструкцию из предыдущего ответа или текст самой LiveCaptions
-   текущим вопросом пользователя.
-10. Выбирай только явно видимый актуальный вопрос/задание собеседника,
-    преподавателя, теста или текст, который пользователь сейчас вводит.
-11. Не додумывай отсутствующий вопрос по отдельным словам. Если нет ясного
-    актуального задания, ответь NO_QUESTION.
-
-Ответ строго в одной строке:
-QUESTION: точный текст вопроса или задания
-
-Либо ровно:
-NO_QUESTION
+Strict rules:
+- NEVER stop after answering the first question. You must process the entire screen until the end in ONE single response.
+- Do not duplicate questions or repeat previous history.
+- Do not write greetings, introductions, or summaries. Output ONLY the numbered list of questions and answers.
+- Ignore only the LiveCaptions application window and its own interface.
+- Do not invent text that is not visible. If part of a question is unreadable, mark that part as unreadable and answer only what can be established.
+- Include each detected question exactly once.
+- If no question, test item, or task is visible, output exactly: NO_QUESTION
 """.strip()
 
         if provider == "Gemini":
@@ -2377,43 +2360,13 @@ NO_QUESTION
         ):
             return None, content
 
-        match = re.search(
-            r"(?im)^\s*(?:QUESTION|ВОПРОС|ЗАДАНИЕ)\s*:\s*(.+?)\s*$",
-            content
-        )
-        if match:
-            question = match.group(1).strip().strip('"“”«»')
-        else:
-            # Резервный разбор, если модель не соблюла формат.
-            question = content.strip().strip('"“”«»')
-            question = re.sub(
-                r"^(?:the question is|question is|вопрос такой|задание такое)\s*:?\s*",
-                "", question, flags=re.IGNORECASE
-            ).strip()
-
-            if re.search(
-                r"\b(?:no question|no task|вопросов нет|заданий нет|вопрос не найден)\b",
-                question,
-                flags=re.IGNORECASE
-            ):
-                return None, content
-
-            math_match = re.search(
-                r"(?<![\w])(?:\d+(?:[.,]\d+)?|[a-zA-Z])\s*"
-                r"[+\-*/×÷=<>≤≥]\s*(?:\d+(?:[.,]\d+)?|[a-zA-Z])"
-                r"(?:\s*[+\-*/×÷=<>≤≥]\s*(?:\d+(?:[.,]\d+)?|[a-zA-Z]))*",
-                question
-            )
-            if math_match and "?" not in question:
-                question = math_match.group(0).strip()
-            elif "?" not in question and len(question) < 8:
-                return None, content
-
-        question = re.sub(r"\s+", " ", question).strip()
-        if len(question) < MIN_SCREEN_TASK_CHARS:
+        # Vision-модель уже извлекла и решила все задания одним запросом.
+        # Возвращаем единый пакет для одной записи в истории, не дробя его
+        # на отдельные вопросы и не отправляя повторно в assistant_worker.
+        if len(content.strip()) < MIN_SCREEN_TASK_CHARS:
             return None, content
 
-        return question[:1200], content
+        return "Вопросы и задания с экрана", content.strip()
 
     def screen_capture_worker(self, once=False):
         """Сканирует мониторы; once=True выполняет только один снимок."""
@@ -2537,8 +2490,8 @@ NO_QUESTION
                                 break
 
                             if question:
-                                ui_queue.put(("screen_question", question))
-                                break
+                                # Один снимок = один готовый пакет Q&A и одна запись истории.
+                                ui_queue.put(("screen_batch_answer", (question, raw)))
                             else:
                                 ui_queue.put((
                                     "screen_status",
@@ -2636,6 +2589,25 @@ NO_QUESTION
             question,
             list(self.assistant_context)
         )
+
+    def handle_screen_batch_answer(self, question, answer):
+        """Показывает и сохраняет все Q&A одного снимка одной записью."""
+        question = (question or "Вопросы и задания с экрана").strip()
+        answer = (answer or "").strip()
+        if not answer or self.closing:
+            return
+
+        if self.assistant_question_label is not None:
+            self.assistant_question_label.configure(text=question)
+        self.set_assistant_answer(answer)
+        self.set_assistant_status("Все задания с экрана обработаны", SUCCESS)
+
+        if self.current_session_id is not None:
+            try:
+                self.save_assistant_answer(question, answer)
+                self.refresh_assistant_history()
+            except Exception as error:
+                print("[SCREEN BATCH HISTORY ERROR]", repr(error))
 
     # ========================================================
     # AI ASSISTANT WORKER (GEMINI OR OLLAMA)
@@ -4197,6 +4169,11 @@ NO_QUESTION
                 elif kind == "screen_question":
                     self._restore_screen_windows()
                     self.handle_screen_question(value)
+
+                elif kind == "screen_batch_answer":
+                    self._restore_screen_windows()
+                    question, answer = value
+                    self.handle_screen_batch_answer(question, answer)
 
                 elif kind == "screen_error":
                     self.screen_stop_event.set()
