@@ -3938,6 +3938,27 @@ Rules:
             return
         try:
             devices = sc.all_microphones(include_loopback=True)
+            try:
+                speakers = sc.all_speakers()
+                default_speaker = sc.default_speaker()
+                default_name = default_speaker.name
+                cable_input = next(
+                    (speaker.name for speaker in speakers
+                     if "cable input" in speaker.name.casefold()),
+                    None
+                )
+                cable_output = next(
+                    (device.name for device in devices
+                     if "cable output" in device.name.casefold()),
+                    None
+                )
+                print(
+                    "[AUDIO DEVICES] Default playback:", default_name,
+                    "| VB-CABLE playback:", cable_input,
+                    "| VB-CABLE capture:", cable_output
+                )
+            except Exception as detection_error:
+                print("[AUDIO PLAYBACK ENUMERATION]", repr(detection_error))
             names = []
             for device in devices:
                 suffix = " (loopback)" if getattr(device, "isloopback", False) else ""
@@ -3967,7 +3988,10 @@ Rules:
             (value,)
         )
         self.db.commit()
-        self.set_status(f"Источник звука: {value}", TEXT, ACCENT)
+        message = f"Источник звука: {value}"
+        if self.running:
+            message += " (применится при следующем запуске записи)"
+        self.set_status(message, TEXT, ACCENT)
 
     # ========================================================
     # AUDIO CAPTURE
@@ -4003,22 +4027,34 @@ Rules:
                 try:
                     default_speaker = sc.default_speaker()
                     speaker_name = default_speaker.name.casefold()
-                    mic = next(
-                        (
-                            device for device in devices
-                            if getattr(device, "isloopback", False)
-                            and (
-                                device.name.casefold() == speaker_name
-                                or speaker_name in device.name.casefold()
-                                or device.name.casefold() in speaker_name
-                            )
-                        ),
-                        None
-                    )
+
+                    # Если системный вывод уже направлен в VB-CABLE Input,
+                    # записываем соответствующий capture endpoint CABLE Output.
+                    if "cable input" in speaker_name:
+                        mic = next(
+                            (device for device in devices
+                             if "cable output" in device.name.casefold()),
+                            None
+                        )
+
+                    # Иначе используем WASAPI loopback активного устройства вывода.
+                    if mic is None:
+                        mic = next(
+                            (
+                                device for device in devices
+                                if getattr(device, "isloopback", False)
+                                and (
+                                    device.name.casefold() == speaker_name
+                                    or speaker_name in device.name.casefold()
+                                    or device.name.casefold() in speaker_name
+                                )
+                            ),
+                            None
+                        )
                 except Exception as speaker_error:
                     print("[AUDIO DEFAULT SPEAKER DETECTION]", repr(speaker_error))
 
-                # 2. VB-CABLE capture endpoint, если системный loopback не найден.
+                # VB-CABLE capture endpoint как резервный источник.
                 if mic is None:
                     mic = next(
                         (
