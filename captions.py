@@ -316,6 +316,7 @@ class LiveCaptionsApp(ctk.CTk):
         self.screen_vision_provider = DEFAULT_SCREEN_VISION_PROVIDER
         self.last_screen_question = ""
         self.last_screen_question_time = 0.0
+        self.last_screen_batch_answer = ""
         self.screen_scan_restore_windows = False
         self.screen_restore_assistant_window = False
         self.screen_restore_main_window = False
@@ -2619,6 +2620,12 @@ Strict rules:
         if not answer or self.closing:
             return
 
+        normalized_answer = re.sub(r"\\s+", " ", answer).strip().casefold()
+        if normalized_answer == self.last_screen_batch_answer:
+            self.set_assistant_status("Этот набор заданий уже сохранён в истории", MUTED)
+            return
+        self.last_screen_batch_answer = normalized_answer
+
         if self.assistant_question_label is not None:
             self.assistant_question_label.configure(text=question)
         self.set_assistant_answer(answer)
@@ -3614,6 +3621,7 @@ Strict rules:
         self.last_question_time = 0.0
         self.last_screen_question = ""
         self.last_screen_question_time = 0.0
+        self.last_screen_batch_answer = ""
 
         while True:
             try:
