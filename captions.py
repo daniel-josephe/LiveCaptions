@@ -2620,7 +2620,7 @@ Strict rules:
         if not answer or self.closing:
             return
 
-        normalized_answer = re.sub(r"\\s+", " ", answer).strip().casefold()
+        normalized_answer = re.sub(r"\s+", " ", answer).strip().casefold()
         if normalized_answer == self.last_screen_batch_answer:
             self.set_assistant_status("Этот набор заданий уже сохранён в истории", MUTED)
             return
