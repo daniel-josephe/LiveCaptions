@@ -296,7 +296,8 @@ class LiveCaptionsApp(ctk.CTk):
 
         self.assistant_busy = False
         self.assistant_lock = threading.Lock()
-        self.assistant_request_queue = queue.Queue(maxsize=1)
+        # Не теряем вопросы, пока AI формирует предыдущий ответ.
+        self.assistant_request_queue = queue.Queue()
 
         # Захват экрана и визуальное обнаружение вопросов.
         self.screen_enabled = tk.BooleanVar(value=False)
@@ -1323,26 +1324,13 @@ class LiveCaptionsApp(ctk.CTk):
         with self.assistant_lock:
 
             if self.assistant_busy:
-
-                try:
-                    self.assistant_request_queue.get_nowait()
-                except queue.Empty:
-                    pass
-
-                try:
-                    self.assistant_request_queue.put_nowait(
-                        (question, context)
-                    )
-
-                    self.set_assistant_status(
-                        "Формирую ответ на предыдущий вопрос; "
-                        "следующий в очереди",
-                        ACCENT
-                    )
-
-                except queue.Full:
-                    pass
-
+                self.assistant_request_queue.put(
+                    (question, context)
+                )
+                self.set_assistant_status(
+                    "Формирую ответ; следующий вопрос добавлен в очередь",
+                    ACCENT
+                )
                 return
 
             self.assistant_busy = True
@@ -3587,6 +3575,7 @@ NO_QUESTION
             return
 
         self.running = True
+        self.refresh_assistant_history()
 
         stop_event.clear()
         worker_error.clear()
@@ -4157,7 +4146,8 @@ NO_QUESTION
 
                 elif kind == "assistant_error":
                     self.set_assistant_answer(
-                        "Не удалось получить ответ:\n" + value
+                        "\n\nНе удалось завершить ответ:\n" + value,
+                        append=True
                     )
                     self.set_assistant_status(
                         "Ошибка AI-запроса",
