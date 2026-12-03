@@ -407,13 +407,10 @@ class LiveCaptionsApp(ctk.CTk):
             if self.screen_vision_provider == "Gemini"
             else DEFAULT_VISION_MODEL
         )
-        # Если в SQLite сохранено прежнее значение модели по умолчанию,
-        # автоматически переводим его на Gemini 3.5 Flash-Lite.
-        # Пользовательский выбор любой другой модели сохраняется.
-        saved_screen_model = row[0] if row else None
-        if saved_screen_model == "gemini-3.8-flash":
-            saved_screen_model = default_screen_model
-        self.selected_vision_model = saved_screen_model or default_screen_model
+        # Сохраняем выбранную пользователем модель.
+        # Gemini 3.5 Flash-Lite используется только как значение по умолчанию,
+        # если пользователь ещё не выбирал модель.
+        self.selected_vision_model = row[0] if row else default_screen_model
 
         # Загружаем шпаргалку из SQLite. При первом запуске она пустая.
         row = self.db.execute(
