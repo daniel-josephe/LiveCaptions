@@ -969,7 +969,8 @@ class LiveCaptionsApp(ctk.CTk):
             command=self.open_cheatsheet
         ).pack(side="left", padx=8)
 
-        self.refresh_ollama_models()
+        # Ollama не проверяем автоматически: пользователь может работать
+        # только через Gemini. Список Ollama обновляется вручную кнопкой выше.
 
         # Переключатель управляет всем AI-конвейером: чтением экрана и ответами.
         # В режиме Gemini обе задачи выполняются через Gemini API.
