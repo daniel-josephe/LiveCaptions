@@ -1,12 +1,36 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
 # IDE
 .idea/
 .vscode/
 
-# Virtual environment
-.venv/
+# Python cache
+__pycache__/
+*.py[cod]
 
-# Local tests
-audio_test*.py
-cuda_test.py
+# Local database
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
 
+# Logs
+*.log
+
+# Backup files
 *.bak
+
+# Local data
+glossary.txt
+interview_transcript.txt
+
+# Windows
+desktop.ini
+
+# Secrets
+.env
+.env.*
