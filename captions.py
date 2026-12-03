@@ -2323,7 +2323,7 @@ Strict rules:
                 "options": {
                     "temperature": 0.0,
                     "num_ctx": OLLAMA_NUM_CTX,
-                    "num_predict": 180
+                    "num_predict": 4096
                 }
             }
 
