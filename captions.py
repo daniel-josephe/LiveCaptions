@@ -4561,10 +4561,13 @@ Rules:
                         print("[ASSISTANT DB ERROR]", repr(db_error))
 
                 elif kind == "assistant_error":
+                    self.ai_chat_streaming = False
+                    self.ai_chat_stream_index = None
                     self.set_assistant_answer(
                         "\n\nНе удалось завершить ответ:\n" + value,
                         append=True
                     )
+                    self.append_ai_chat_message("Ошибка AI", value)
                     self.set_assistant_status(
                         "Ошибка AI-запроса",
                         DANGER
