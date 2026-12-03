@@ -970,11 +970,14 @@ class LiveCaptionsApp(ctk.CTk):
         if not message:
             return
         self.ai_chat_history.append((role, message))
-        self.ai_chat_history = self.ai_chat_history[-300:]
-        if self.ai_chat_stream_index is not None:
-            self.ai_chat_stream_index = max(
-                0, self.ai_chat_stream_index - max(0, len(self.ai_chat_history) - 300)
-            )
+        overflow = max(0, len(self.ai_chat_history) - 300)
+        if overflow:
+            self.ai_chat_history = self.ai_chat_history[overflow:]
+            if self.ai_chat_stream_index is not None:
+                self.ai_chat_stream_index -= overflow
+                if self.ai_chat_stream_index < 0:
+                    self.ai_chat_stream_index = None
+                    self.ai_chat_streaming = False
         self.render_ai_chat()
 
     def begin_ai_chat_reply(self):
