@@ -475,6 +475,35 @@ class LiveCaptionsApp(ctk.CTk):
         )
         self.status_label.pack(side="left", padx=(8, 0))
 
+        self.ai_chat_btn = ctk.CTkButton(
+            status,
+            text="AI чат",
+            width=78,
+            height=30,
+            fg_color=NEUTRAL,
+            hover_color="#363c4a",
+            text_color=TEXT,
+            command=self.open_ai_chat
+        )
+        self.ai_chat_btn.pack(side="left", padx=(14, 8))
+
+        ctk.CTkLabel(
+            status,
+            text="Источник звука:",
+            text_color=MUTED,
+            font=("Segoe UI", 11)
+        ).pack(side="left", padx=(2, 5))
+
+        self.audio_device_selector = ctk.CTkOptionMenu(
+            status,
+            values=["Автоматически (системный звук)"],
+            variable=self.audio_device_var,
+            width=180,
+            height=30,
+            command=self.on_audio_device_changed
+        )
+        self.audio_device_selector.pack(side="left")
+
         opacity_controls = ctk.CTkFrame(
             status,
             fg_color="transparent"
@@ -733,27 +762,6 @@ class LiveCaptionsApp(ctk.CTk):
         )
 
         self.assistant_toggle.pack(side="left", padx=(12, 0))
-
-        self.ai_chat_btn = ctk.CTkButton(
-            bar,
-            text="AI чат",
-            width=85,
-            fg_color=NEUTRAL,
-            hover_color="#363c4a",
-            text_color=TEXT,
-            command=self.open_ai_chat,
-            **common
-        )
-        self.ai_chat_btn.pack(side="left", padx=(8, 0))
-
-        self.audio_device_selector = ctk.CTkOptionMenu(
-            bar,
-            values=["Автоматически (системный звук)"],
-            variable=self.audio_device_var,
-            width=190,
-            command=self.on_audio_device_changed
-        )
-        self.audio_device_selector.pack(side="right", padx=(8, 0))
 
         self.stop_btn.configure(state="disabled")
 
