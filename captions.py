@@ -2816,15 +2816,6 @@ NO_QUESTION
             with self.assistant_lock:
                 self.assistant_busy = False
 
-            try:
-                queued = self.assistant_request_queue.get_nowait()
-            except queue.Empty:
-                queued = None
-
-            if queued and not self.closing:
-                q, ctx = queued
-                ui_queue.put(("assistant_next", (q, ctx)))
-
     def process_assistant_queue(self):
         if self.closing:
             return
