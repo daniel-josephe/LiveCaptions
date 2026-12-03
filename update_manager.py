@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from tkinter import messagebox
@@ -45,8 +46,13 @@ def fetch_latest_release():
         },
     )
 
-    with urllib.request.urlopen(request, timeout=12) as response:
-        release = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            release = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
 
     if release.get("draft") or release.get("prerelease"):
         return None
@@ -125,11 +131,13 @@ def start_update(root, release):
         try:
             archive = _download_archive(release["url"])
         except Exception as error:
+            error_text = str(error)
+
             def show_error():
                 if not getattr(root, "closing", True):
                     messagebox.showerror(
                         "LiveCaptions",
-                        f"Не удалось скачать обновление:\n{error}",
+                        f"Не удалось скачать обновление:\n{error_text}",
                         parent=root,
                     )
             try:
