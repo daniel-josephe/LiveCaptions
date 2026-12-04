@@ -1249,6 +1249,8 @@ class LiveCaptionsApp(ctk.CTk):
             self.ai_chat_box.configure(state="normal")
             self.ai_chat_box.delete("1.0", "end")
             for role, message in self.ai_chat_history[-300:]:
+                if role == "AI":
+                    message = self._remove_ai_asterisks(message)
                 self.ai_chat_box.insert("end", f"{role}: {message}\n\n")
             self.ai_chat_box.see("end")
             self.ai_chat_box.configure(state="disabled")
@@ -1279,6 +1281,7 @@ class LiveCaptionsApp(ctk.CTk):
         self.render_ai_chat()
 
     def append_ai_chat_stream(self, fragment):
+        fragment = self._remove_ai_asterisks(fragment)
         if not fragment:
             return
         index = self.ai_chat_stream_index
@@ -1601,8 +1604,14 @@ class LiveCaptionsApp(ctk.CTk):
             except Exception:
                 pass
 
+    @staticmethod
+    def _remove_ai_asterisks(text):
+        """Убирает Markdown-звёздочки из ответов AI перед отображением."""
+        return (text or "").replace("*", "")
+
     def set_assistant_answer(self, text, append=False):
         """Обновляет ответ или дописывает очередной фрагмент потока."""
+        text = self._remove_ai_asterisks(text)
         if self.assistant_answer_box is None:
             return
 
@@ -2728,34 +2737,35 @@ class LiveCaptionsApp(ctk.CTk):
         image_base64 = base64.b64encode(image_bytes).decode("ascii")
 
         prompt = """
-Carefully scan the ENTIRE provided screenshot from top-left to bottom-right.
-Inspect every column, panel, card, chat message, test block, and screen edge.
+You are a visual question extraction and answering system. Carefully inspect the ENTIRE screenshot from top-left to bottom-right before writing the result. Examine every visible panel, column, card, chat message, post, test block, list, and screen edge.
 
-Return EVERY distinct visible question, test item, or task, and answer each one.
-Identify the author only when the screen explicitly shows who asked or posted it.
-If the author cannot be established from visible text or UI, use "Unknown".
-Never guess a person's identity from an avatar or an assumed role.
+FIRST identify all distinct questions and tasks. THEN answer each identified item independently. You must do the separation yourself from the visual content. Never merge multiple independent questions into one item or one combined answer.
 
-Return ONLY valid JSON, with this exact top-level structure:
+SEGMENTATION RULES:
+- Create one JSON object for each independently answerable question or task.
+- If one message, post, card, or text block contains several numbered, bulleted, or separately phrased questions, split them into separate objects.
+- If a question has several subparts that all belong to one coherent task and require one combined solution, keep them together. If subparts can be answered independently, split them.
+- Questions from different messages, authors, cards, or UI blocks must always be separate objects.
+- Do not merge nearby questions merely because they share a topic or author.
+- Do not split answer choices into separate questions. Keep the question and its options together.
+- Preserve the exact meaning and wording of each question. You may fix obvious OCR spacing errors, but do not paraphrase away important details.
+- Assign consecutive IDs in visual reading order, top-to-bottom and left-to-right.
+- Identify the author only when the screenshot explicitly identifies who asked or posted the item. Otherwise use "Unknown". Never infer identity from an avatar or assumed role.
+- Answer every extracted item separately and directly. For multiple-choice questions, include the correct option letter and its text.
+- If part of an item is unreadable, mark only that part as "[unreadable]" and answer only what can be established. Never invent missing text.
+- Ignore only the LiveCaptions application window and its own controls. Do not ignore other visible application windows.
+
+OUTPUT CONTRACT:
+Return ONLY a valid JSON array. Each array element represents exactly ONE distinct question or task and has this schema:
 [
   {
     "id": 1,
-    "author": "Name of person asking or Unknown",
-    "question": "Exact extracted question or task",
-    "answer": "Direct answer to that question"
+    "author": "Name or Unknown",
+    "question": "One independently answerable question or task",
+    "answer": "Answer to this item only"
   }
 ]
-
-Rules:
-- Process the whole screenshot in this ONE Vision API call.
-- Include all questions and tasks exactly once, in visual reading order.
-- Do not stop after the first item.
-- For multiple-choice questions, state the correct option letter and its text.
-- If a part is unreadable, mark only that part as unreadable. Do not invent missing text.
-- Ignore only the LiveCaptions application window and its own controls.
-- Do not include greetings, introductions, explanations, or markdown fences.
-- Do not repeat previous conversation history.
-- If no question, test item, or task is visible, return [].
+If there are four independent questions, return four objects, not one object containing all four. Before finalizing, silently verify that every visible question has its own object and that no object combines unrelated questions. Do not include markdown fences, commentary, summaries, or previous conversation history. If no question or task is visible, return [].
 """.strip()
 
         if provider == "Gemini":
@@ -3279,7 +3289,8 @@ Rules:
 СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:
 {question}
 
-Отвечай прямо и по существу.
+Отвечай прямо и по существу. Используй обычный текст без Markdown-разметки.
+Не используй символ звёздочки (*) для выделения текста или списков.
 """.strip()
             else:
                 prompt = f"""
@@ -3298,7 +3309,8 @@ Rules:
 
 Используй шпаргалку как основной источник фактов о кандидате.
 Не выдумывай навыки, опыт и проекты. Учитывай контекст разговора.
-Отвечай на языке вопроса, кратко и без вводных фраз.
+Отвечай на языке вопроса, кратко и без вводных фраз. Используй обычный текст без Markdown-разметки.
+Не используй символ звёздочки (*) для выделения текста или списков.
 """.strip()
 
             if provider == "Gemini":
