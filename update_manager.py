@@ -77,17 +77,22 @@ def fetch_latest_release():
     }
 
 
-def check_for_updates_async(root, callback):
-    """Проверяет релиз в фоновом потоке, не блокируя интерфейс."""
+def check_for_updates_async(root, callback, notify_if_current=False):
+    """Проверяет релиз в фоне; при ручной проверке сообщает и об актуальной версии."""
 
     def worker():
         try:
             release = fetch_latest_release()
         except Exception as error:
             print("[UPDATE CHECK]", repr(error))
+            if notify_if_current:
+                try:
+                    root.after(0, lambda: callback(None))
+                except Exception:
+                    pass
             return
 
-        if release:
+        if release or notify_if_current:
             try:
                 root.after(0, lambda: callback(release))
             except Exception:
