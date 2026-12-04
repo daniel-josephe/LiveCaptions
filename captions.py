@@ -2969,6 +2969,11 @@ Rules:
                 f"- {item}"
                 for item in context[-MAX_CONTEXT_FRAGMENTS:]
             )
+            chat_history_text = "\n".join(
+                f"{role}: {message}"
+                for role, message in self.ai_chat_history[-20:]
+                if message.strip()
+            )
             if not context_text:
                 context_text = "Реплики собеседования пока отсутствуют."
             if not cheatsheet:
@@ -2988,6 +2993,9 @@ Rules:
 
 ПОСЛЕДНИЕ СУБТИТРЫ:
 {context_text}
+
+ПРЕДЫДУЩИЙ ДИАЛОГ В ЭТОМ AI-ЧАТЕ:
+{chat_history_text}
 
 СООБЩЕНИЕ ПОЛЬЗОВАТЕЛЯ:
 {question}
