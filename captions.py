@@ -39,6 +39,7 @@ import asyncio
 import sqlite3
 import urllib.request
 import urllib.error
+import mimetypes
 
 from datetime import datetime
 from pathlib import Path
@@ -292,6 +293,10 @@ class LiveCaptionsApp(ctk.CTk):
         self.ai_chat_box = None
         self.ai_chat_input = None
         self.ai_chat_history = []
+        self.ai_chat_pending_attachments = []
+        self.ai_chat_attachment_label = None
+        self.ai_chat_context_menu = None
+        self.ai_chat_context_target = None
         self.ai_chat_streaming = False
         self.ai_chat_stream_index = None
 
@@ -981,6 +986,24 @@ class LiveCaptionsApp(ctk.CTk):
         )
         self.ai_chat_box.pack(fill="both", expand=True, padx=18, pady=(0, 8))
 
+        attachment_bar = ctk.CTkFrame(win, fg_color="transparent")
+        attachment_bar.pack(fill="x", padx=18, pady=(0, 6))
+        ctk.CTkButton(
+            attachment_bar, text="Прикрепить файлы", width=145, height=32,
+            fg_color=NEUTRAL, hover_color="#363c4a",
+            command=self.attach_ai_chat_files
+        ).pack(side="left")
+        self.ai_chat_attachment_label = ctk.CTkLabel(
+            attachment_bar, text="Поддерживаются изображения, PDF, DOCX, TXT и MD",
+            text_color=MUTED, font=("Segoe UI", 11), anchor="w"
+        )
+        self.ai_chat_attachment_label.pack(side="left", padx=10, fill="x", expand=True)
+        ctk.CTkButton(
+            attachment_bar, text="Очистить", width=78, height=32,
+            fg_color=NEUTRAL, hover_color="#363c4a",
+            command=self.clear_ai_chat_attachments
+        ).pack(side="right")
+
         composer = ctk.CTkFrame(win, fg_color="transparent")
         composer.pack(fill="x", padx=18, pady=(0, 16))
         self.ai_chat_input = ctk.CTkEntry(
@@ -994,19 +1017,215 @@ class LiveCaptionsApp(ctk.CTk):
             command=self.send_ai_chat_message
         ).pack(side="right")
 
+        self.ai_chat_context_menu = tk.Menu(win, tearoff=0)
+        self.ai_chat_context_menu.add_command(
+            label="Копировать", command=lambda: self._ai_chat_clipboard_action(None, "copy")
+        )
+        self.ai_chat_context_menu.add_command(
+            label="Вставить", command=lambda: self._ai_chat_clipboard_action(None, "paste")
+        )
+        self.ai_chat_context_menu.add_command(
+            label="Вырезать", command=lambda: self._ai_chat_clipboard_action(None, "cut")
+        )
+        self.ai_chat_context_menu.add_separator()
+        self.ai_chat_context_menu.add_command(
+            label="Выделить всё", command=lambda: self._ai_chat_clipboard_action(None, "select_all")
+        )
+        self._bind_ai_chat_shortcuts(self.ai_chat_input._entry)
+        self._bind_ai_chat_shortcuts(self.ai_chat_box._textbox)
+
         self.render_ai_chat()
         win.protocol("WM_DELETE_WINDOW", win.withdraw)
+
+    def _bind_ai_chat_shortcuts(self, widget):
+        widget.bind(
+            "<Control-KeyPress>",
+            lambda event, target=widget: self._handle_ai_chat_ctrl_key(event, target),
+            add="+"
+        )
+        widget.bind(
+            "<Button-3>",
+            lambda event, target=widget: self._show_ai_chat_context_menu(event, target),
+            add="+"
+        )
+
+    def _handle_ai_chat_ctrl_key(self, event, widget):
+        keycode = getattr(event, "keycode", None)
+        actions = {67: "copy", 86: "paste", 88: "cut", 65: "select_all"}
+        action = actions.get(keycode)
+        if action:
+            return self._ai_chat_clipboard_action(event, action, widget)
+        return None
+
+    def _show_ai_chat_context_menu(self, event, widget):
+        self.ai_chat_context_target = widget
+        try:
+            self.ai_chat_context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.ai_chat_context_menu.grab_release()
+        return "break"
+
+    def _ai_chat_clipboard_action(self, event=None, action="copy", widget=None):
+        widget = widget or self.ai_chat_context_target
+        if widget is None:
+            return "break"
+        try:
+            is_textbox = hasattr(widget, "tag_ranges")
+            ranges = widget.tag_ranges("sel") if is_textbox else None
+            if action == "select_all":
+                if is_textbox:
+                    widget.tag_add("sel", "1.0", "end-1c")
+                    widget.mark_set("insert", "end-1c")
+                else:
+                    widget.select_range(0, "end")
+                    widget.icursor("end")
+                widget.focus_set()
+                return "break"
+
+            if action in ("copy", "cut"):
+                if is_textbox:
+                    if len(ranges) < 2:
+                        return "break"
+                    selected = widget.get(ranges[0], ranges[1])
+                else:
+                    if not widget.selection_present():
+                        return "break"
+                    selected = widget.selection_get()
+                if selected:
+                    self.clipboard_clear()
+                    self.clipboard_append(selected)
+                    self.update_idletasks()
+                if action == "copy":
+                    return "break"
+
+            if action in ("paste", "cut"):
+                if str(widget.cget("state")) == "disabled":
+                    return "break"
+                if action == "cut":
+                    if is_textbox:
+                        widget.delete(ranges[0], ranges[1])
+                    else:
+                        widget.delete("sel.first", "sel.last")
+                else:
+                    pasted = self.clipboard_get()
+                    if is_textbox:
+                        current = widget.tag_ranges("sel")
+                        if len(current) >= 2:
+                            widget.delete(current[0], current[1])
+                        widget.insert("insert", pasted)
+                        widget.see("insert")
+                    else:
+                        if widget.selection_present():
+                            widget.delete("sel.first", "sel.last")
+                        widget.insert("insert", pasted)
+                widget.focus_set()
+        except Exception as error:
+            print("[AI CHAT CLIPBOARD ERROR]", repr(error))
+        return "break"
+
+    def attach_ai_chat_files(self):
+        paths = filedialog.askopenfilenames(
+            title="Выбрать файлы для AI",
+            filetypes=[
+                ("Поддерживаемые файлы", "*.png *.jpg *.jpeg *.webp *.gif *.bmp *.pdf *.docx *.txt *.md *.csv *.json"),
+                ("Изображения", "*.png *.jpg *.jpeg *.webp *.gif *.bmp"),
+                ("Документы", "*.pdf *.docx *.txt *.md *.csv *.json"),
+                ("Все файлы", "*.*")
+            ]
+        )
+        if not paths:
+            return
+
+        added = []
+        errors = []
+        text_extensions = {".txt", ".md", ".csv", ".json", ".log"}
+        image_extensions = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+
+        for filepath in paths:
+            path = Path(filepath)
+            try:
+                raw = path.read_bytes()
+                if len(raw) > 20 * 1024 * 1024:
+                    raise ValueError("файл больше 20 МБ")
+                suffix = path.suffix.casefold()
+                item = {"name": path.name, "mime_type": "", "data": "", "text": ""}
+
+                if suffix in image_extensions:
+                    item["mime_type"] = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+                    item["data"] = base64.b64encode(raw).decode("ascii")
+                elif suffix in text_extensions:
+                    try:
+                        content = raw.decode("utf-8-sig")
+                    except UnicodeDecodeError:
+                        content = raw.decode("cp1251")
+                    item["text"] = content[:100000]
+                elif suffix == ".pdf":
+                    try:
+                        from pypdf import PdfReader
+                    except ImportError as error:
+                        raise RuntimeError("для PDF установи pypdf") from error
+                    reader = PdfReader(filepath)
+                    item["text"] = "\n".join(
+                        page.extract_text() or "" for page in reader.pages[:100]
+                    )[:100000]
+                    if not item["text"].strip():
+                        item["text"] = "[В PDF не найден текст. Возможно, это скан без OCR.]"
+                elif suffix == ".docx":
+                    try:
+                        from docx import Document
+                    except ImportError as error:
+                        raise RuntimeError("для DOCX установи python-docx") from error
+                    document = Document(filepath)
+                    paragraphs = [p.text for p in document.paragraphs if p.text.strip()]
+                    for table in document.tables:
+                        for row in table.rows:
+                            paragraphs.append(" | ".join(cell.text for cell in row.cells))
+                    item["text"] = "\n".join(paragraphs)[:100000]
+                else:
+                    raise ValueError("формат не поддерживается")
+                added.append(item)
+            except Exception as error:
+                errors.append(f"{path.name}: {error}")
+
+        self.ai_chat_pending_attachments.extend(added)
+        if self.ai_chat_attachment_label is not None:
+            names = ", ".join(item["name"] for item in self.ai_chat_pending_attachments)
+            self.ai_chat_attachment_label.configure(
+                text=f"Вложений: {len(self.ai_chat_pending_attachments)} · {names[:180]}",
+                text_color=TEXT if added else MUTED
+            )
+        if errors:
+            self.set_status("Не удалось добавить: " + "; ".join(errors), DANGER, DANGER)
+        elif added:
+            self.set_status(f"Добавлено файлов: {len(added)}", TEXT, SUCCESS)
+
+    def clear_ai_chat_attachments(self):
+        self.ai_chat_pending_attachments.clear()
+        if self.ai_chat_attachment_label is not None:
+            self.ai_chat_attachment_label.configure(
+                text="Поддерживаются изображения, PDF, DOCX, TXT и MD",
+                text_color=MUTED
+            )
 
     def send_ai_chat_message(self, event=None):
         if self.ai_chat_input is None:
             return "break" if event is not None else None
         message = self.ai_chat_input.get().strip()
-        if not message:
+        attachments = list(self.ai_chat_pending_attachments)
+        if not message and not attachments:
             return "break" if event is not None else None
+        if not message:
+            message = "Проанализируй прикреплённые файлы и объясни их содержимое."
         self.ai_chat_input.delete(0, "end")
-        self.append_ai_chat_message("Вы", message)
+        self.clear_ai_chat_attachments()
+        attachment_names = ", ".join(item["name"] for item in attachments)
+        display_message = message
+        if attachment_names:
+            display_message += f"\n[Вложения: {attachment_names}]"
+        self.append_ai_chat_message("Вы", display_message)
         self.submit_assistant_question(
-            message, list(self.assistant_context), chat_mode=True
+            message, list(self.assistant_context), chat_mode=True,
+            attachments=attachments
         )
         return "break" if event is not None else None
 
@@ -1594,15 +1813,16 @@ class LiveCaptionsApp(ctk.CTk):
             list(self.assistant_context)
         )
 
-    def submit_assistant_question(self, question, context, chat_mode=False):
-        if not question.strip():
+    def submit_assistant_question(self, question, context, chat_mode=False, attachments=None):
+        if not question.strip() and not attachments:
             return
+        attachments = attachments or []
 
         with self.assistant_lock:
 
             if self.assistant_busy:
                 self.assistant_request_queue.put(
-                    (question, context, chat_mode)
+                    (question, context, chat_mode, attachments)
                 )
                 self.set_assistant_status(
                     "Формирую ответ; следующий вопрос добавлен в очередь",
@@ -1626,7 +1846,8 @@ class LiveCaptionsApp(ctk.CTk):
 
         if not chat_mode:
             self.set_assistant_answer("")
-        self.begin_ai_chat_reply()
+        if chat_mode:
+            self.begin_ai_chat_reply()
 
         engine_name = (
             f"Gemini ({self.selected_vision_model})"
@@ -1640,7 +1861,7 @@ class LiveCaptionsApp(ctk.CTk):
 
         threading.Thread(
             target=self.assistant_worker,
-            args=(question, context, chat_mode),
+            args=(question, context, chat_mode, attachments),
             daemon=True
         ).start()
 
@@ -2976,7 +3197,8 @@ Rules:
     # AI ASSISTANT WORKER (GEMINI OR OLLAMA)
     # ========================================================
 
-    def assistant_worker(self, question, context, chat_mode=False):
+    def assistant_worker(self, question, context, chat_mode=False, attachments=None):
+        attachments = attachments or []
         provider = self.screen_vision_provider
         model_name = self.selected_ollama_model
 
@@ -3002,6 +3224,27 @@ Rules:
                 context_text = "Реплики собеседования пока отсутствуют."
             if not cheatsheet:
                 cheatsheet = "Шпаргалка не предоставлена."
+
+            document_parts = []
+            image_attachments = []
+            for attachment in attachments:
+                if attachment.get("text"):
+                    document_parts.append(
+                        f"\n\n--- ДОКУМЕНТ: {attachment['name']} ---\n"
+                        f"{attachment['text']}\n--- КОНЕЦ ДОКУМЕНТА ---"
+                    )
+                elif attachment.get("data") and attachment.get("mime_type", "").startswith("image/"):
+                    image_attachments.append(attachment)
+
+            attachment_text = "".join(document_parts)
+            if attachments:
+                attachment_names = ", ".join(item.get("name", "файл") for item in attachments)
+                attachment_text += f"\n\nПРИКРЕПЛЁННЫЕ ИЗОБРАЖЕНИЯ: {attachment_names}"
+            if attachment_text:
+                question = (
+                    f"{question}\n\nСОДЕРЖИМОЕ ПРИКРЕПЛЁННЫХ ДОКУМЕНТОВ:"
+                    f"{attachment_text}"
+                )
 
             if chat_mode:
                 prompt = f"""
@@ -3081,9 +3324,17 @@ Rules:
                         f"ASSISTANT STREAM START provider=Gemini; model={gemini_model_name}; "
                         f"question={question[:300]!r}"
                     )
+                    gemini_contents = [prompt]
+                    for attachment in image_attachments:
+                        gemini_contents.append(
+                            types.Part.from_bytes(
+                                data=base64.b64decode(attachment["data"]),
+                                mime_type=attachment["mime_type"]
+                            )
+                        )
                     stream = client.models.generate_content_stream(
                         model=gemini_model_name,
-                        contents=prompt,
+                        contents=gemini_contents,
                         config=self._gemini_generation_config(
                             types, gemini_model_name,
                             max_output_tokens=GEMINI_MAX_OUTPUT_TOKENS
@@ -3113,7 +3364,10 @@ Rules:
                     "model": model_name,
                     "messages": [{
                         "role": "user",
-                        "content": prompt
+                        "content": prompt,
+                        "images": [
+                            attachment["data"] for attachment in image_attachments
+                        ]
                     }],
                     "stream": True,
                     "options": {
@@ -3206,12 +3460,18 @@ Rules:
             next_request = None
 
         if next_request:
-            if len(next_request) == 3:
+            if len(next_request) == 4:
+                question, context, chat_mode, attachments = next_request
+            elif len(next_request) == 3:
                 question, context, chat_mode = next_request
+                attachments = []
             else:
                 question, context = next_request
                 chat_mode = False
-            self.submit_assistant_question(question, context, chat_mode=chat_mode)
+                attachments = []
+            self.submit_assistant_question(
+                question, context, chat_mode=chat_mode, attachments=attachments
+            )
 
         try:
             self.after(
