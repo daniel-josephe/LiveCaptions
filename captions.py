@@ -40,6 +40,7 @@ import sqlite3
 import urllib.request
 import urllib.error
 import mimetypes
+import io
 
 from datetime import datetime
 from pathlib import Path
@@ -1151,7 +1152,17 @@ class LiveCaptionsApp(ctk.CTk):
                 item = {"name": path.name, "mime_type": "", "data": "", "text": ""}
 
                 if suffix in image_extensions:
-                    item["mime_type"] = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+                    if suffix in (".gif", ".bmp"):
+                        from PIL import Image
+                        converted = io.BytesIO()
+                        with Image.open(io.BytesIO(raw)) as image_file:
+                            image_file.convert("RGB").save(
+                                converted, format="JPEG", quality=95
+                            )
+                        raw = converted.getvalue()
+                        item["mime_type"] = "image/jpeg"
+                    else:
+                        item["mime_type"] = mimetypes.guess_type(path.name)[0] or "image/jpeg"
                     item["data"] = base64.b64encode(raw).decode("ascii")
                 elif suffix in text_extensions:
                     try:
@@ -3199,6 +3210,7 @@ Rules:
 
     def assistant_worker(self, question, context, chat_mode=False, attachments=None):
         attachments = attachments or []
+        history_question = question
         provider = self.screen_vision_provider
         model_name = self.selected_ollama_model
 
@@ -3415,7 +3427,7 @@ Rules:
                 raise RuntimeError(f"Неизвестный AI-движок: {provider}")
 
             if not self.closing:
-                ui_queue.put(("assistant_answer", (question, answer)))
+                ui_queue.put(("assistant_answer", (history_question, answer)))
 
         except urllib.error.URLError as error:
             self._write_screen_debug(
