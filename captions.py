@@ -488,6 +488,18 @@ class LiveCaptionsApp(ctk.CTk):
         )
         self.ai_chat_btn.pack(side="left", padx=(14, 8))
 
+        self.update_check_btn = ctk.CTkButton(
+            status,
+            text="Проверить обновления",
+            width=142,
+            height=30,
+            fg_color=NEUTRAL,
+            hover_color="#363c4a",
+            text_color=TEXT,
+            command=lambda: self.check_for_updates(manual=True)
+        )
+        self.update_check_btn.pack(side="left", padx=(0, 8))
+
         ctk.CTkLabel(
             status,
             text="Источник звука:",
@@ -778,10 +790,13 @@ class LiveCaptionsApp(ctk.CTk):
     # APPLICATION UPDATES
     # ========================================================
 
-    def check_for_updates(self):
+    def check_for_updates(self, manual=False):
+        if manual:
+            self.set_status("Проверяю обновления...", TEXT, ACCENT)
         check_for_updates_async(
             self,
-            self.handle_update_available
+            self.handle_update_available,
+            notify_if_current=manual
         )
 
     def handle_update_available(self, release):
@@ -789,6 +804,15 @@ class LiveCaptionsApp(ctk.CTk):
             return
 
         from tkinter import messagebox
+
+        if release is None:
+            messagebox.showinfo(
+                "Обновление LiveCaptions",
+                f"Установлена последняя версия: {current_version()}",
+                parent=self
+            )
+            self.set_status("Установлена последняя версия", TEXT, SUCCESS)
+            return
 
         version = release.get("version", "неизвестно")
         accepted = messagebox.askyesno(
