@@ -100,10 +100,19 @@ private fun LiveCaptionsApp() {
         interim = ""
         isRecording = true
         status = "Подключение…"
+        var audioStarted = false
         val live = GeminiLiveClient(
             apiKey = apiKey.trim(),
             model = model.trim(),
-            onStatus = { message -> mainHandler.post { status = message } },
+            onStatus = { message ->
+                mainHandler.post {
+                    status = message
+                    if (message == "Gemini подключён" && !audioStarted) {
+                        audioStarted = true
+                        capture?.start()
+                    }
+                }
+            },
             onTranscript = { text, final ->
                 mainHandler.post {
                     if (final) {
@@ -122,13 +131,12 @@ private fun LiveCaptionsApp() {
             }
         )
         client = live
-        live.connect()
         val mic = AudioCapture(
             onChunk = { bytes -> live.sendPcm16(bytes) },
             onError = { message -> mainHandler.post { status = message } }
         )
         capture = mic
-        mic.start()
+        live.connect()
     }
 
     MaterialTheme(
