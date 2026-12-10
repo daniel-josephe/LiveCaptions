@@ -261,7 +261,7 @@ private fun LiveCaptionsApp() {
                 }
                 if (audioSource == "playback") {
                     Text(
-                        "PCM: $playbackAudioSampleRate Гц · RMS $playbackAudioLevel% · пик $playbackAudioPeak% · блоки $playbackAudioChunks · в очереди Gemini ${playbackAudioBytesQueued / 1024L} КБ",
+                        "Вход PCM $playbackAudioSampleRate Гц · RMS $playbackAudioLevel% · пик $playbackAudioPeak% · блоки $playbackAudioChunks · WebSocket принял ${playbackAudioBytesQueued / 1024L} КБ",
                         color = if (playbackAudioPeak > 0) Green else SecondaryText,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
