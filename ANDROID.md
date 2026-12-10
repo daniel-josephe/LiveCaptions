@@ -5,11 +5,26 @@ This is a **standalone Android client**. It does not depend on the Windows deskt
 ## Current scope
 
 - Native Android UI built with Kotlin and Jetpack Compose.
-- Microphone capture through Android `AudioRecord` at 16 kHz, mono, PCM 16-bit.
-- Streaming audio to Gemini Live over a secure WebSocket.
+- **Primary audio source: playback capture from other Android apps** using `AudioPlaybackCaptureConfiguration` and `MediaProjection`.
+- Optional microphone capture through Android `AudioRecord`.
+- 16 kHz, mono, PCM 16-bit audio streamed to Gemini Live over a secure WebSocket.
 - Live and final input transcription display.
 - API key entry in app settings; the key is held in memory and is not persisted.
-- Android runtime microphone permission.
+- Android runtime audio permission and the system MediaProjection consent dialog for playback capture.
+
+## Capturing headphone and speaker audio
+
+The playback-capture API taps eligible audio inside Android's audio playback pipeline. It is not recording sound acoustically through the phone microphone, so the selected output route can be wired headphones, Bluetooth headphones, or the phone speaker.
+
+1. Select **Звук приложений** in the app.
+2. Start playback in the app you want to transcribe (browser, media player, etc.).
+3. In LiveCaptions, tap **Начать запись**.
+4. Grant Android's system capture permission.
+5. Keep LiveCaptions in the foreground while this MVP is recording.
+
+Android controls which app audio can be captured. The source app must allow playback capture (its capture policy and audio usage must permit it). Media and game audio are the intended categories. Calls/voice-communication streams, DRM-protected content, and apps that opt out may not be captured. If Android blocks the source, LiveCaptions cannot override that restriction. Captured audio may be silent for unsupported source apps; this is an OS restriction, not a headphone/speaker setting.
+
+Playback capture is available on Android 10 (API 29) and newer. On older Android versions, use the optional microphone mode instead.
 
 ## Build
 
@@ -17,9 +32,9 @@ Requirements: Android Studio Ladybug or newer, JDK 17, Android SDK 35.
 
 1. Open the repository root in Android Studio.
 2. Allow Gradle sync to finish.
-3. Run the `app` configuration on an Android 8.0+ device or emulator with a microphone.
+3. Run the `app` configuration on an Android 10+ device for playback capture, or Android 8.0+ for microphone mode.
 4. Open settings, paste a Google AI Studio API key, and select the Live model available to your API project.
-5. Start recording and grant microphone access.
+5. Select the audio source and start recording. Android will request microphone permission and, for playback capture, separate system capture consent.
 
 ## Gemini API notes
 
@@ -33,11 +48,12 @@ The API key is entered by the device owner and kept in process memory only. It i
 
 ## Current limitations
 
-This is the first Android implementation, not a feature-complete port of the Windows desktop app:
+This is an initial Android implementation, not a feature-complete port of the Windows desktop app:
 
-- Android captures the phone microphone only. It does not capture arbitrary app/system audio; Android restricts that capability and requires a separate MediaProjection flow with user consent.
+- Playback capture is foreground-only in this MVP. A foreground service and persistent notification are needed for reliable capture while the app is backgrounded or the screen is off.
+- Android does not guarantee capture of every app. Source apps can opt out; communication audio and protected content are restricted by the OS.
+- The API captures the device's eligible playback mix, not arbitrary Bluetooth hardware microphone input or a separate physical audio cable.
 - No screen scanning, Ollama integration, or local Whisper model is included yet.
-- Recording is foreground-only. Background recording and a persistent foreground service need a separate UX and Android service implementation.
 - Transcript history is kept in the current screen session only; durable session storage/export is not included yet.
 - Custom glossary support is not wired to the Live API yet.
 
