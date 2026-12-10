@@ -118,10 +118,17 @@ class PlaybackCaptureService : Service() {
         val capture = PlaybackCapture(
             projection = activeProjection,
             onChunk = { bytes -> activeClient.sendPcm16(bytes) },
-            onError = { message -> mainHandler.post { fail(message) } }
+            onError = { message -> mainHandler.post { fail(message) } },
+            onMeter = { level, chunks ->
+                mainHandler.post { PlaybackSessionState.setAudioMeter(level, chunks) }
+            }
         )
         playbackCapture = capture
         capture.start()
+        if (capture.isRunning) {
+            PlaybackSessionState.setRecording(true)
+            PlaybackSessionState.setStatus("Захват запущен. Проверяю входящий звук…")
+        }
     }
 
     private fun fail(message: String) {
