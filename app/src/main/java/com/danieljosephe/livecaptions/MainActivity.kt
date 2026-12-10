@@ -3,6 +3,7 @@ package com.danieljosephe.livecaptions
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.app.Activity
 import android.content.Intent
 import android.media.projection.MediaProjection
@@ -179,6 +180,10 @@ private fun LiveCaptionsApp() {
             return
         }
         if (audioSource == "playback") {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                status = "Захват звука приложений требует Android 10 или новее"
+                return
+            }
             projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
         } else {
             beginSession(null)
