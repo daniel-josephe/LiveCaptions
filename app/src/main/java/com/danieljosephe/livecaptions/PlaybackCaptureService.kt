@@ -27,7 +27,11 @@ class PlaybackCaptureService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        val command = intent ?: run {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (command.action == ACTION_STOP) {
             stopSession()
             return START_NOT_STICKY
         }
@@ -47,12 +51,12 @@ class PlaybackCaptureService : Service() {
 
         if (client != null) return START_NOT_STICKY
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val data = if (Build.VERSION.SDK_INT >= 33) {
-            intent?.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+            command.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent?.getParcelableExtra(EXTRA_PROJECTION_DATA)
+            command.getParcelableExtra(EXTRA_PROJECTION_DATA)
         }
 
         if (resultCode == 0 || data == null) {
@@ -69,8 +73,8 @@ class PlaybackCaptureService : Service() {
                 }
             }, mainHandler)
 
-            val apiKey = intent.getStringExtra(EXTRA_API_KEY).orEmpty()
-            val model = intent.getStringExtra(EXTRA_MODEL).orEmpty()
+            val apiKey = command.getStringExtra(EXTRA_API_KEY).orEmpty()
+            val model = command.getStringExtra(EXTRA_MODEL).orEmpty()
             if (apiKey.isBlank() || model.isBlank()) {
                 fail("Не указаны Gemini API key или модель")
                 return START_NOT_STICKY
