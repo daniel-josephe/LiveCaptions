@@ -29,8 +29,10 @@ class GeminiLiveClient(
     @Volatile private var ready = false
 
     fun connect() {
+        // OkHttp HttpUrl accepts only http/https. newWebSocket() performs the
+        // HTTP -> WebSocket upgrade and uses wss on the wire for an https URL.
         val url = okhttp3.HttpUrl.Builder()
-            .scheme("wss")
+            .scheme("https")
             .host("generativelanguage.googleapis.com")
             .addPathSegments("ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
             .addQueryParameter("key", apiKey)
