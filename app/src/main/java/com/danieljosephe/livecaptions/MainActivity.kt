@@ -58,7 +58,10 @@ private fun LiveCaptionsApp() {
     val playbackLines by PlaybackSessionState.transcripts.collectAsState()
     val playbackInterim by PlaybackSessionState.interim.collectAsState()
     val playbackAudioLevel by PlaybackSessionState.audioLevel.collectAsState()
+    val playbackAudioPeak by PlaybackSessionState.audioPeak.collectAsState()
     val playbackAudioChunks by PlaybackSessionState.audioChunks.collectAsState()
+    val playbackAudioSampleRate by PlaybackSessionState.audioSampleRate.collectAsState()
+    val playbackAudioBytesQueued by PlaybackSessionState.audioBytesQueued.collectAsState()
 
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("gemini-3.5-transcribe-live") }
@@ -258,9 +261,10 @@ private fun LiveCaptionsApp() {
                 }
                 if (audioSource == "playback") {
                     Text(
-                        "Входящий системный звук: $playbackAudioLevel% · блоков: $playbackAudioChunks",
-                        color = if (playbackAudioLevel > 0) Green else SecondaryText,
-                        fontSize = 12.sp
+                        "PCM: $playbackAudioSampleRate Гц · RMS $playbackAudioLevel% · пик $playbackAudioPeak% · блоки $playbackAudioChunks · в очереди Gemini ${playbackAudioBytesQueued / 1024L} КБ",
+                        color = if (playbackAudioPeak > 0) Green else SecondaryText,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
                     )
                     Spacer(Modifier.height(12.dp))
                 }
