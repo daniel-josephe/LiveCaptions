@@ -57,6 +57,8 @@ private fun LiveCaptionsApp() {
     val playbackRecording by PlaybackSessionState.isRecording.collectAsState()
     val playbackLines by PlaybackSessionState.transcripts.collectAsState()
     val playbackInterim by PlaybackSessionState.interim.collectAsState()
+    val playbackAudioLevel by PlaybackSessionState.audioLevel.collectAsState()
+    val playbackAudioChunks by PlaybackSessionState.audioChunks.collectAsState()
 
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("gemini-3.5-transcribe-live") }
@@ -253,6 +255,14 @@ private fun LiveCaptionsApp() {
                     Spacer(Modifier.width(10.dp))
                     Text(status, color = SecondaryText, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     Text(if (isRecording) "LIVE" else "IDLE", color = if (isRecording) Green else SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (audioSource == "playback") {
+                    Text(
+                        "Входящий системный звук: $playbackAudioLevel% · блоков: $playbackAudioChunks",
+                        color = if (playbackAudioLevel > 0) Green else SecondaryText,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
