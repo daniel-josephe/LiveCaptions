@@ -22,6 +22,7 @@ class PlaybackCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var playbackCapture: PlaybackCapture? = null
     private var client: GeminiLiveClient? = null
+    private var stopping = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,7 +52,7 @@ class PlaybackCaptureService : Service() {
 
         if (client != null) return START_NOT_STICKY
 
-        val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
+        val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, 0)
         val data = if (Build.VERSION.SDK_INT >= 33) {
             command.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
         } else {
@@ -129,6 +130,8 @@ class PlaybackCaptureService : Service() {
     }
 
     private fun stopSession(finalStatus: String = "Запись остановлена") {
+        if (stopping) return
+        stopping = true
         playbackCapture?.stop()
         playbackCapture = null
         client?.close()
