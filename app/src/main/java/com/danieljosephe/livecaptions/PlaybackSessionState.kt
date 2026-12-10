@@ -19,15 +19,27 @@ object PlaybackSessionState {
     private val _interim = MutableStateFlow("")
     val interim = _interim.asStateFlow()
 
+    private val _audioLevel = MutableStateFlow(0)
+    val audioLevel = _audioLevel.asStateFlow()
+
+    private val _audioChunks = MutableStateFlow(0L)
+    val audioChunks = _audioChunks.asStateFlow()
+
     fun reset() {
         _status.value = "Подключение к Gemini…"
-        _isRecording.value = true
+        _isRecording.value = false
         _transcripts.value = emptyList()
         _interim.value = ""
+        _audioLevel.value = 0
+        _audioChunks.value = 0L
     }
 
     fun setStatus(value: String) { _status.value = value }
     fun setRecording(value: Boolean) { _isRecording.value = value }
+    fun setAudioMeter(level: Int, chunks: Long) {
+        _audioLevel.value = level.coerceIn(0, 100)
+        _audioChunks.value = chunks
+    }
     fun addTranscript(value: String) {
         _transcripts.value = _transcripts.value + value
         _interim.value = ""
