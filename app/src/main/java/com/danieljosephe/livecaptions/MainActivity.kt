@@ -1,13 +1,12 @@
 package com.danieljosephe.livecaptions
 
 import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Bundle
-import android.os.Build
 import android.app.Activity
 import android.content.Intent
-import android.media.projection.MediaProjection
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -55,103 +53,111 @@ class MainActivity : ComponentActivity() {
 private fun LiveCaptionsApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val playbackStatus by PlaybackSessionState.status.collectAsState()
+    val playbackRecording by PlaybackSessionState.isRecording.collectAsState()
+    val playbackLines by PlaybackSessionState.transcripts.collectAsState()
+    val playbackInterim by PlaybackSessionState.interim.collectAsState()
+
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("gemini-3.5-transcribe-live") }
-    var status by remember { mutableStateOf("Готово к запуску") }
-    var isRecording by remember { mutableStateOf(false) }
+    var micStatus by remember { mutableStateOf("Готово к запуску") }
+    var micRecording by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var interim by remember { mutableStateOf("") }
-    val lines = remember { mutableStateListOf<String>() }
+    var micInterim by remember { mutableStateOf("") }
+    val micLines = remember { mutableStateListOf<String>() }
     var client by remember { mutableStateOf<GeminiLiveClient?>(null) }
     var capture by remember { mutableStateOf<AudioCapture?>(null) }
-    var playbackCapture by remember { mutableStateOf<PlaybackCapture?>(null) }
     var audioSource by remember { mutableStateOf("playback") }
-    val projectionManager = remember { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
     var pendingStart by remember { mutableStateOf(false) }
 
+    val isRecording = if (audioSource == "playback") playbackRecording else micRecording
+    val status = if (audioSource == "playback") playbackStatus else micStatus
+    val visibleLines = if (audioSource == "playback") playbackLines else micLines.toList()
+    val visibleInterim = if (audioSource == "playback") playbackInterim else micInterim
+
     fun stopSession() {
-        capture?.stop()
-        capture = null
-        playbackCapture?.stop()
-        playbackCapture = null
-        client?.close()
-        client = null
-        isRecording = false
-        interim = ""
-        status = "Запись остановлена"
+        if (audioSource == "playback") {
+            val stopIntent = Intent(context, PlaybackCaptureService::class.java).apply {
+                action = PlaybackCaptureService.ACTION_STOP
+            }
+            context.startService(stopIntent)
+        } else {
+            capture?.stop()
+            capture = null
+            client?.close()
+            client = null
+            micRecording = false
+            micInterim = ""
+            micStatus = "Запись остановлена"
+        }
     }
 
-    fun beginSession(projection: MediaProjection?) {
-        lines.clear()
-        interim = ""
-        isRecording = true
-        status = "Подключение к Gemini…"
+    fun beginMicrophoneSession() {
+        micLines.clear()
+        micInterim = ""
+        micRecording = true
+        micStatus = "Подключение к Gemini…"
         var audioStarted = false
         val live = GeminiLiveClient(
             apiKey = apiKey.trim(),
             model = model.trim(),
             onStatus = { message ->
                 mainHandler.post {
-                    status = message
+                    micStatus = message
                     if (message == "Gemini подключён" && !audioStarted) {
                         audioStarted = true
-                        if (audioSource == "playback" && projection != null) {
-                            playbackCapture?.start()
-                        } else {
-                            capture?.start()
-                        }
+                        capture?.start()
                     }
                 }
             },
             onTranscript = { text, final ->
                 mainHandler.post {
                     if (final) {
-                        lines.add(text)
-                        interim = ""
-                    } else interim = text
+                        micLines.add(text)
+                        micInterim = ""
+                    } else micInterim = text
                 }
             },
             onFailure = { message ->
                 mainHandler.post {
-                    status = message
-                    isRecording = false
+                    micStatus = message
+                    micRecording = false
                     capture?.stop()
                     capture = null
-                    playbackCapture?.stop()
-                    playbackCapture = null
                 }
             }
         )
         client = live
-        if (audioSource == "playback" && projection != null) {
-            playbackCapture = PlaybackCapture(
-                projection = projection,
-                onChunk = { bytes -> live.sendPcm16(bytes) },
-                onError = { message -> mainHandler.post { status = message; stopSession() } }
-            )
-        } else {
-            capture = AudioCapture(
-                onChunk = { bytes -> live.sendPcm16(bytes) },
-                onError = { message -> mainHandler.post { status = message } }
-            )
-        }
+        capture = AudioCapture(
+            onChunk = { bytes -> live.sendPcm16(bytes) },
+            onError = { message -> mainHandler.post { micStatus = message } }
+        )
         live.connect()
     }
 
+    val projectionManager = remember {
+        context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             try {
-                val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!)
-                beginSession(projection)
+                PlaybackSessionState.reset()
+                val serviceIntent = Intent(context, PlaybackCaptureService::class.java).apply {
+                    putExtra(PlaybackCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                    putExtra(PlaybackCaptureService.EXTRA_PROJECTION_DATA, result.data)
+                    putExtra(PlaybackCaptureService.EXTRA_API_KEY, apiKey.trim())
+                    putExtra(PlaybackCaptureService.EXTRA_MODEL, model.trim())
+                }
+                ContextCompat.startForegroundService(context, serviceIntent)
             } catch (e: Exception) {
-                status = "Не удалось получить разрешение MediaProjection: ${e.message}"
-                isRecording = false
+                PlaybackSessionState.setRecording(false)
+                PlaybackSessionState.setStatus("Не удалось запустить службу захвата: ${e.message}")
             }
         } else {
-            status = "Захват системного звука отменён"
-            isRecording = false
+            PlaybackSessionState.setStatus("Захват системного звука отменён")
+            PlaybackSessionState.setRecording(false)
         }
     }
 
@@ -160,17 +166,18 @@ private fun LiveCaptionsApp() {
     ) { granted ->
         if (granted && pendingStart) {
             pendingStart = false
-            status = "Разрешение получено. Нажмите «Начать» ещё раз."
+            micStatus = "Разрешение получено. Нажмите «Начать» ещё раз."
         } else if (!granted) {
             pendingStart = false
-            status = "Нет разрешения на запись аудио"
+            micStatus = "Нет разрешения на запись аудио"
         }
     }
 
     fun startSession() {
         if (apiKey.isBlank()) {
-            status = "Сначала укажите Gemini API key в настройках"
             showSettings = true
+            if (audioSource == "playback") PlaybackSessionState.setStatus("Сначала укажите Gemini API key в настройках")
+            else micStatus = "Сначала укажите Gemini API key в настройках"
             return
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -181,12 +188,12 @@ private fun LiveCaptionsApp() {
         }
         if (audioSource == "playback") {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                status = "Захват звука приложений требует Android 10 или новее"
+                PlaybackSessionState.setStatus("Захват звука приложений требует Android 10 или новее")
                 return
             }
             projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
         } else {
-            beginSession(null)
+            beginMicrophoneSession()
         }
     }
 
@@ -251,7 +258,7 @@ private fun LiveCaptionsApp() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("СУБТИТРЫ", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                     Spacer(Modifier.weight(1f))
-                    Text("${lines.size} фрагм.", color = SecondaryText, fontSize = 11.sp)
+                    Text("${visibleLines.size} фрагм.", color = SecondaryText, fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(10.dp))
                 Surface(
@@ -259,7 +266,7 @@ private fun LiveCaptionsApp() {
                     color = SurfaceDark,
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    if (lines.isEmpty() && interim.isBlank()) {
+                    if (visibleLines.isEmpty() && visibleInterim.isBlank()) {
                         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Default.Mic, contentDescription = null, tint = SurfaceRaised, modifier = Modifier.size(42.dp))
@@ -274,11 +281,11 @@ private fun LiveCaptionsApp() {
                             modifier = Modifier.fillMaxSize().padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(lines) { line ->
+                            items(visibleLines) { line ->
                                 Text(line, color = MainText, fontSize = 16.sp, lineHeight = 24.sp)
                             }
-                            if (interim.isNotBlank()) {
-                                item { Text(interim, color = Accent.copy(alpha = .8f), fontSize = 16.sp, lineHeight = 24.sp) }
+                            if (visibleInterim.isNotBlank()) {
+                                item { Text(visibleInterim, color = Accent.copy(alpha = .8f), fontSize = 16.sp, lineHeight = 24.sp) }
                             }
                         }
                     }
@@ -299,7 +306,7 @@ private fun LiveCaptionsApp() {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (audioSource == "playback") "Захват аудио других приложений. Android может блокировать отдельные источники." else "Аудио микрофона передаётся в Google Gemini.",
+                    if (audioSource == "playback") "Захват продолжится в фоне; Android покажет постоянное уведомление." else "Аудио микрофона передаётся в Google Gemini.",
                     color = SecondaryText.copy(alpha = .65f),
                     fontSize = 11.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
