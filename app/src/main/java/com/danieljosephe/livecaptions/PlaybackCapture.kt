@@ -92,6 +92,5 @@ class PlaybackCapture(
         recorder?.release()
         recorder = null
         worker = null
-        try { projection.stop() } catch (_: Exception) { }
     }
 }
