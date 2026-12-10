@@ -3,6 +3,8 @@ package com.danieljosephe.livecaptions
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -47,6 +49,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LiveCaptionsApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var apiKey by remember { mutableStateOf("") }
     var model by remember { mutableStateOf("gemini-3.5-transcribe-live") }
     var status by remember { mutableStateOf("Готово к запуску") }
@@ -100,25 +103,29 @@ private fun LiveCaptionsApp() {
         val live = GeminiLiveClient(
             apiKey = apiKey.trim(),
             model = model.trim(),
-            onStatus = { status = it },
+            onStatus = { message -> mainHandler.post { status = message } },
             onTranscript = { text, final ->
-                if (final) {
-                    lines.add(text)
-                    interim = ""
-                } else interim = text
+                mainHandler.post {
+                    if (final) {
+                        lines.add(text)
+                        interim = ""
+                    } else interim = text
+                }
             },
-            onFailure = {
-                status = it
-                isRecording = false
-                capture?.stop()
-                capture = null
+            onFailure = { message ->
+                mainHandler.post {
+                    status = message
+                    isRecording = false
+                    capture?.stop()
+                    capture = null
+                }
             }
         )
         client = live
         live.connect()
         val mic = AudioCapture(
             onChunk = { bytes -> live.sendPcm16(bytes) },
-            onError = { status = it }
+            onError = { message -> mainHandler.post { status = message } }
         )
         capture = mic
         mic.start()
