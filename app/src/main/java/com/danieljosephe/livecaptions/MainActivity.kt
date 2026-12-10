@@ -3,6 +3,10 @@ package com.danieljosephe.livecaptions
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -59,24 +63,16 @@ private fun LiveCaptionsApp() {
     val lines = remember { mutableStateListOf<String>() }
     var client by remember { mutableStateOf<GeminiLiveClient?>(null) }
     var capture by remember { mutableStateOf<AudioCapture?>(null) }
+    var playbackCapture by remember { mutableStateOf<PlaybackCapture?>(null) }
+    var audioSource by remember { mutableStateOf("playback") }
+    val projectionManager = remember { context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager }
     var pendingStart by remember { mutableStateOf(false) }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted && pendingStart) {
-            pendingStart = false
-            // Start is re-triggered by the UI after permission is granted.
-            status = "Разрешение получено. Нажмите «Начать» ещё раз."
-        } else if (!granted) {
-            pendingStart = false
-            status = "Нет разрешения на использование микрофона"
-        }
-    }
 
     fun stopSession() {
         capture?.stop()
         capture = null
+        playbackCapture?.stop()
+        playbackCapture = null
         client?.close()
         client = null
         isRecording = false
@@ -84,22 +80,11 @@ private fun LiveCaptionsApp() {
         status = "Запись остановлена"
     }
 
-    fun startSession() {
-        if (apiKey.isBlank()) {
-            status = "Сначала укажите Gemini API key в настройках"
-            showSettings = true
-            return
-        }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) {
-            pendingStart = true
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            return
-        }
+    fun beginSession(projection: MediaProjection?) {
         lines.clear()
         interim = ""
         isRecording = true
-        status = "Подключение…"
+        status = "Подключение к Gemini…"
         var audioStarted = false
         val live = GeminiLiveClient(
             apiKey = apiKey.trim(),
@@ -109,7 +94,11 @@ private fun LiveCaptionsApp() {
                     status = message
                     if (message == "Gemini подключён" && !audioStarted) {
                         audioStarted = true
-                        capture?.start()
+                        if (audioSource == "playback" && projection != null) {
+                            playbackCapture?.start()
+                        } else {
+                            capture?.start()
+                        }
                     }
                 }
             },
@@ -127,16 +116,73 @@ private fun LiveCaptionsApp() {
                     isRecording = false
                     capture?.stop()
                     capture = null
+                    playbackCapture?.stop()
+                    playbackCapture = null
                 }
             }
         )
         client = live
-        val mic = AudioCapture(
-            onChunk = { bytes -> live.sendPcm16(bytes) },
-            onError = { message -> mainHandler.post { status = message } }
-        )
-        capture = mic
+        if (audioSource == "playback" && projection != null) {
+            playbackCapture = PlaybackCapture(
+                projection = projection,
+                onChunk = { bytes -> live.sendPcm16(bytes) },
+                onError = { message -> mainHandler.post { status = message; stopSession() } }
+            )
+        } else {
+            capture = AudioCapture(
+                onChunk = { bytes -> live.sendPcm16(bytes) },
+                onError = { message -> mainHandler.post { status = message } }
+            )
+        }
         live.connect()
+    }
+
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            try {
+                val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!)
+                beginSession(projection)
+            } catch (e: Exception) {
+                status = "Не удалось получить разрешение MediaProjection: ${e.message}"
+                isRecording = false
+            }
+        } else {
+            status = "Захват системного звука отменён"
+            isRecording = false
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingStart) {
+            pendingStart = false
+            status = "Разрешение получено. Нажмите «Начать» ещё раз."
+        } else if (!granted) {
+            pendingStart = false
+            status = "Нет разрешения на запись аудио"
+        }
+    }
+
+    fun startSession() {
+        if (apiKey.isBlank()) {
+            status = "Сначала укажите Gemini API key в настройках"
+            showSettings = true
+            return
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) {
+            pendingStart = true
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (audioSource == "playback") {
+            projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+        } else {
+            beginSession(null)
+        }
     }
 
     MaterialTheme(
@@ -162,6 +208,20 @@ private fun LiveCaptionsApp() {
                     }
                 }
                 Spacer(Modifier.height(22.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("ИСТОЧНИК", color = SecondaryText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = audioSource == "playback", onClick = { if (!isRecording) audioSource = "playback" })
+                        Text("Звук приложений", color = MainText, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = audioSource == "mic", onClick = { if (!isRecording) audioSource = "mic" })
+                        Text("Микрофон", color = MainText, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 if (showSettings) {
                     SettingsPanel(
                         apiKey = apiKey,
@@ -234,7 +294,7 @@ private fun LiveCaptionsApp() {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Аудио передаётся в Google Gemini для распознавания.",
+                    if (audioSource == "playback") "Захват аудио других приложений. Android может блокировать отдельные источники." else "Аудио микрофона передаётся в Google Gemini.",
                     color = SecondaryText.copy(alpha = .65f),
                     fontSize = 11.sp,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
