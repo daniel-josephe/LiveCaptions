@@ -20,7 +20,7 @@ The playback-capture API taps eligible audio inside Android's audio playback pip
 2. Start playback in the app you want to transcribe (browser, media player, etc.).
 3. In LiveCaptions, tap **Начать запись**.
 4. Grant Android's system capture permission.
-5. Android starts a foreground service and displays a persistent LiveCaptions notification. Recording continues when the activity is backgrounded or the screen is off; use the notification's **Остановить** action or the in-app button to stop it.
+5. Android starts a foreground service and displays a persistent LiveCaptions notification. Recording is hosted by the foreground service and can continue when the activity is backgrounded. Screen-off behavior and notification visibility depend on Android version, device policy, and notification permission. Use the notification's **Остановить** action when it is visible, or the in-app button to stop recording.
 
 Android controls which app audio can be captured. The source app must allow playback capture (its capture policy and audio usage must permit it). Media and game audio are the intended categories. Calls/voice-communication streams, DRM-protected content, and apps that opt out may not be captured. If Android blocks the source, LiveCaptions cannot override that restriction. Captured audio may be silent for unsupported source apps; this is an OS restriction, not a headphone/speaker setting.
 
@@ -50,7 +50,7 @@ The API key is entered by the device owner and kept in process memory only. It i
 
 This is an initial Android implementation, not a feature-complete port of the Windows desktop app:
 
-- Playback capture runs in a media-projection foreground service with a persistent notification. Android or the user can still revoke projection access or stop the service.
+- Playback capture runs in a media-projection foreground service. Android or the user can revoke projection access or stop the service; notification visibility also depends on the Android 13+ notification permission.
 - Android does not guarantee capture of every app. Source apps can opt out; communication audio and protected content are restricted by the OS.
 - The API captures the device's eligible playback mix, not arbitrary Bluetooth hardware microphone input or a separate physical audio cable.
 - No screen scanning, Ollama integration, or local Whisper model is included yet.
