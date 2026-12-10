@@ -23,6 +23,7 @@ class PlaybackCaptureService : Service() {
     private var playbackCapture: PlaybackCapture? = null
     private var client: GeminiLiveClient? = null
     private var stopping = false
+    private var sessionGeneration = 0
     private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,6 +52,8 @@ class PlaybackCaptureService : Service() {
         }
 
         if (client != null) return START_NOT_STICKY
+        stopping = false
+        val currentGeneration = ++sessionGeneration
 
         val resultCode = command.getIntExtra(EXTRA_RESULT_CODE, 0)
         val data = if (Build.VERSION.SDK_INT >= 33) {
@@ -70,7 +73,11 @@ class PlaybackCaptureService : Service() {
             projection = manager.getMediaProjection(resultCode, data)
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    mainHandler.post { stopSession("Системный захват остановлен Android") }
+                    mainHandler.post {
+                        if (currentGeneration == sessionGeneration) {
+                            stopSession("Системный захват остановлен Android")
+                        }
+                    }
                 }
             }, mainHandler)
 
@@ -119,8 +126,16 @@ class PlaybackCaptureService : Service() {
             projection = activeProjection,
             onChunk = { bytes -> activeClient.sendPcm16(bytes) },
             onError = { message -> mainHandler.post { fail(message) } },
-            onMeter = { level, chunks ->
-                mainHandler.post { PlaybackSessionState.setAudioMeter(level, chunks) }
+            onStatus = { message ->
+                mainHandler.post {
+                    PlaybackSessionState.setStatus(message)
+                    updateNotification(message)
+                }
+            },
+            onMeter = { rms, peak, blocks, sampleRate, bytesQueued ->
+                mainHandler.post {
+                    PlaybackSessionState.setAudioMeter(rms, peak, blocks, sampleRate, bytesQueued)
+                }
             }
         )
         playbackCapture = capture
@@ -139,6 +154,7 @@ class PlaybackCaptureService : Service() {
     private fun stopSession(finalStatus: String = "Запись остановлена") {
         if (stopping) return
         stopping = true
+        sessionGeneration++
         playbackCapture?.stop()
         playbackCapture = null
         client?.close()
