@@ -34,6 +34,7 @@ class GeminiLiveClient(
     @Volatile private var ready = false
     @Volatile private var closed = false
     @Volatile private var setupConfirmed = false
+    @Volatile private var sendFailureReported = false
 
     fun connect() {
         if (apiKey.isBlank()) {
@@ -175,8 +176,19 @@ class GeminiLiveClient(
         }.start()
     }
 
-    fun sendPcm16(audio: ByteArray) {
-        if (!ready || audio.isEmpty()) return
+    fun sendPcm16(audio: ByteArray): Boolean {
+        if (audio.isEmpty()) return true
+        if (!ready || closed) return false
+
+        val activeSocket = socket ?: return false
+        if (activeSocket.queueSize() > 2L * 1024L * 1024L) {
+            if (!sendFailureReported) {
+                sendFailureReported = true
+                onFailure("Очередь отправки Gemini превысила 2 МБ. Соединение не успевает принимать аудио.")
+            }
+            return false
+        }
+
         val message = JsonObject().apply {
             add("realtimeInput", JsonObject().apply {
                 add("audio", JsonObject().apply {
@@ -185,7 +197,13 @@ class GeminiLiveClient(
                 })
             })
         }
-        socket?.send(message.toString())
+
+        val accepted = activeSocket.send(message.toString())
+        if (!accepted && !sendFailureReported) {
+            sendFailureReported = true
+            onFailure("Gemini WebSocket отклонил аудиоблок: соединение закрыто или очередь отправки переполнена.")
+        }
+        return accepted
     }
 
     fun close() {
