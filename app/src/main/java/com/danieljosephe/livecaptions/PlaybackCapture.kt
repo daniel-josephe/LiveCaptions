@@ -42,7 +42,7 @@ class PlaybackCapture(
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
                 .build()
         } catch (e: Exception) {
-            onError("Не удалось настроить AudioPlaybackCapture: \${e.message ?: e.javaClass.simpleName}")
+            onError("Не удалось настроить AudioPlaybackCapture: ${e.message ?: e.javaClass.simpleName}")
             return
         }
 
@@ -51,7 +51,7 @@ class PlaybackCapture(
         recorder = audioRecord
         running = true
         onMeter(0, 0, 0L, sampleRate, 0L)
-        onStatus("AudioRecord запущен на \${sampleRate} Гц. Проверяю поток Android…")
+        onStatus("AudioRecord запущен на ${sampleRate} Гц. Проверяю поток Android…")
 
         worker = thread(name = "LiveCaptionsPlayback") {
             val converter = Pcm16MonoResampler(sampleRate, 16_000)
@@ -59,13 +59,15 @@ class PlaybackCapture(
             var blocks = 0L
             var bytesQueued = 0L
             var lastUiUpdate = SystemClock.elapsedRealtime()
+            val startedAt = lastUiUpdate
             var reportedFirstBlock = false
+            var reportedZeroSignal = false
 
             while (running) {
                 val count = try {
                     audioRecord.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                 } catch (e: Exception) {
-                    if (running) onError("Ошибка чтения AudioRecord: \${e.message ?: e.javaClass.simpleName}")
+                    if (running) onError("Ошибка чтения AudioRecord: ${e.message ?: e.javaClass.simpleName}")
                     break
                 }
 
@@ -81,12 +83,25 @@ class PlaybackCapture(
                             bytesQueued += converted.pcm.size
                         }
 
+                        val now = SystemClock.elapsedRealtime()
                         if (!reportedFirstBlock) {
                             reportedFirstBlock = true
-                            onStatus("Android передаёт аудиоблоки (\${sampleRate} Гц). Проверяю уровень сигнала…")
+                            onStatus("Android передаёт аудиоблоки ($sampleRate Гц). Проверяю уровень сигнала…")
+                        }
+                        if (converted.peakPercent > 0 && reportedZeroSignal) {
+                            reportedZeroSignal = false
+                            onStatus("Получен ненулевой аудиосигнал. Отправляю звук в Gemini…")
+                        } else if (converted.peakPercent == 0 &&
+                            !reportedZeroSignal &&
+                            now - startedAt >= 3_000L
+                        ) {
+                            reportedZeroSignal = true
+                            onStatus(
+                                "AudioRecord получает блоки, но в них цифровая тишина. " +
+                                    "Проверьте воспроизведение и приложение-источник: Android может запрещать захват его звука."
+                            )
                         }
 
-                        val now = SystemClock.elapsedRealtime()
                         if (now - lastUiUpdate >= 500L) {
                             onMeter(
                                 converted.rmsPercent,
@@ -141,7 +156,7 @@ class PlaybackCapture(
                     AudioFormat.ENCODING_PCM_16BIT
                 )
             } catch (e: Exception) {
-                failures += "$rate Гц: \${e.message ?: e.javaClass.simpleName}"
+                failures += "$rate Гц: ${e.message ?: e.javaClass.simpleName}"
                 continue
             }
 
@@ -180,7 +195,7 @@ class PlaybackCapture(
                 return candidate
             } catch (e: Exception) {
                 try { candidate?.release() } catch (_: Exception) { }
-                failures += "$rate Гц: \${e.message ?: e.javaClass.simpleName}"
+                failures += "$rate Гц: ${e.message ?: e.javaClass.simpleName}"
             }
         }
 
