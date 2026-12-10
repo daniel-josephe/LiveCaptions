@@ -11,7 +11,7 @@ import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 
 /**
- * Minimal Gemini Live WebSocket transport.
+ * Gemini Live WebSocket transport.
  * The API key is held in memory and is never written to disk.
  */
 class GeminiLiveClient(
@@ -25,18 +25,18 @@ class GeminiLiveClient(
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
+
     @Volatile private var socket: WebSocket? = null
     @Volatile private var ready = false
 
     fun connect() {
-        // OkHttp HttpUrl accepts only http/https. newWebSocket() performs the
-        // HTTP -> WebSocket upgrade and uses wss on the wire for an https URL.
         val url = okhttp3.HttpUrl.Builder()
             .scheme("https")
             .host("generativelanguage.googleapis.com")
             .addPathSegments("ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
             .addQueryParameter("key", apiKey)
             .build()
+
         val request = Request.Builder().url(url).build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -50,24 +50,45 @@ class GeminiLiveClient(
                     })
                 }
                 webSocket.send(setup.toString())
-                onStatus("Подключение к Gemini…")
+                onStatus("WebSocket открыт, ожидаю подтверждение Gemini…")
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 try {
                     val root = JsonParser.parseString(text).asJsonObject
+
+                    // The API can return a structured setup/runtime error without
+                    // closing the WebSocket. Surface it instead of staying "connecting".
+                    if (root.has("error")) {
+                        ready = false
+                        onFailure("Gemini API: ${root.get("error")}")
+                        return
+                    }
+
                     if (root.has("setupComplete")) {
                         ready = true
-                        onStatus("Gemini подключён")
+                        onStatus("Gemini подключён, ожидаю аудио")
                     }
-                    val server = root.getAsJsonObject("serverContent") ?: return
-                    val transcription = server.getAsJsonObject("inputTranscription")
-                    val transcript = transcription?.get("text")?.asString.orEmpty()
-                    if (transcript.isNotBlank()) onTranscript(transcript, true)
-                    val interim = server.getAsJsonObject("interimInputTranscription")
-                        ?.get("text")?.asString.orEmpty()
-                    if (interim.isNotBlank()) onTranscript(interim, false)
-                    if (server.has("turnComplete") && server.get("turnComplete").asBoolean) {
+
+                    // Newer Live API responses may expose transcription at the
+                    // top level; older responses place it inside serverContent.
+                    val server = root.getAsJsonObject("serverContent")
+                    val finalTranscript =
+                        root.getAsJsonObject("inputTranscription")
+                            ?: server?.getAsJsonObject("inputTranscription")
+                    val interimTranscript =
+                        root.getAsJsonObject("interimInputTranscription")
+                            ?: server?.getAsJsonObject("interimInputTranscription")
+
+                    val finalText = finalTranscript?.get("text")?.asString.orEmpty()
+                    if (finalText.isNotBlank()) onTranscript(finalText, true)
+
+                    val interimText = interimTranscript?.get("text")?.asString.orEmpty()
+                    if (interimText.isNotBlank()) onTranscript(interimText, false)
+
+                    if (server?.has("turnComplete") == true &&
+                        server.get("turnComplete").asBoolean
+                    ) {
                         onStatus("Распознавание активно")
                     }
                 } catch (e: Exception) {
@@ -77,25 +98,26 @@ class GeminiLiveClient(
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 ready = false
-                onFailure(t.message ?: "Ошибка WebSocket")
+                val httpError = response?.let { "HTTP ${it.code}: ${it.message}" }
+                onFailure(httpError ?: (t.message ?: "Ошибка WebSocket"))
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 ready = false
-                onStatus("Соединение закрыто")
+                onStatus("Соединение закрыто ($code): $reason")
             }
         })
     }
 
     fun sendPcm16(audio: ByteArray) {
-        if (!ready) return
+        if (!ready || audio.isEmpty()) return
+
+        // Gemini Live expects realtimeInput.audio, not mediaChunks.
         val message = JsonObject().apply {
             add("realtimeInput", JsonObject().apply {
-                add("mediaChunks", com.google.gson.JsonArray().apply {
-                    add(JsonObject().apply {
-                        addProperty("mimeType", "audio/pcm;rate=16000")
-                        addProperty("data", Base64.encodeToString(audio, Base64.NO_WRAP))
-                    })
+                add("audio", JsonObject().apply {
+                    addProperty("mimeType", "audio/pcm;rate=16000")
+                    addProperty("data", Base64.encodeToString(audio, Base64.NO_WRAP))
                 })
             })
         }
