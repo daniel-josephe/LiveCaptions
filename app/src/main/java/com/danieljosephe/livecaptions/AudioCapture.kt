@@ -3,8 +3,6 @@ package com.danieljosephe.livecaptions
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.NoiseSuppressor
-import android.media.audiofx.AcousticEchoCanceler
 import kotlin.concurrent.thread
 
 class AudioCapture(
@@ -41,12 +39,6 @@ class AudioCapture(
             return
         }
         recorder = audioRecord
-        if (NoiseSuppressor.isAvailable()) {
-            NoiseSuppressor.create(audioRecord.audioSessionId)
-        }
-        if (AcousticEchoCanceler.isAvailable()) {
-            AcousticEchoCanceler.create(audioRecord.audioSessionId)
-        }
         running = true
         audioRecord.startRecording()
         worker = thread(name = "LiveCaptionsAudio") {
