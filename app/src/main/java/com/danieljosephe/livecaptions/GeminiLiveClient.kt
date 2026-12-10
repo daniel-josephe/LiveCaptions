@@ -29,7 +29,12 @@ class GeminiLiveClient(
     @Volatile private var ready = false
 
     fun connect() {
-        val url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey"
+        val url = okhttp3.HttpUrl.Builder()
+            .scheme("wss")
+            .host("generativelanguage.googleapis.com")
+            .addPathSegments("ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")
+            .addQueryParameter("key", apiKey)
+            .build()
         val request = Request.Builder().url(url).build()
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
